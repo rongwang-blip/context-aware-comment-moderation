@@ -236,3 +236,6 @@ checkpoints/
 # Local credentials
 .env
 .env.local
+
+# Experiment outputs (predictions, sweeps, plots)
+results/
