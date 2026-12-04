@@ -1,6 +1,6 @@
 """RQ1 accuracy vs. cost frontier plots."""
 
-from common import schema  # noqa: F401
+from modcascade.common import schema  # noqa: F401
 
 
 def main() -> None:

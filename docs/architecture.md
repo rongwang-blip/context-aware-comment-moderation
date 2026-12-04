@@ -1,0 +1,194 @@
+# Architecture
+
+How a comment moves through the moderation cascade, what each tier's interface is, and where each part lives. The
+research experiments and the live service share this code, so the routing rule the RQ2 sweep evaluates is the one the
+service runs.
+
+## The cascade
+
+```mermaid
+flowchart TD
+    REQ["ModerationRequest<br/>comment · parent · thread title · prior comments"]
+
+    subgraph FAST["Fast tier · modcascade.classifier"]
+        CLS["Toxicity classifier<br/>comment → p_violation (calibrated)"]
+        CS["Context-sensitivity estimator<br/>(parent, comment) → context_sensitivity"]
+    end
+
+    ROUTER{"Router · modcascade.routing<br/>score = (1 − confidence) + w × context_sensitivity<br/>score ≥ escalation_threshold?"}
+
+    subgraph LLM["LLM tier · llm/ (plugs in through LLMTier)"]
+        JUDGE["Policy text + comment + parent (+ thread)<br/>→ violates, p_violation, reasoning"]
+    end
+
+    UNSURE{"LLM uncertainty ≥<br/>uncertainty_threshold?"}
+
+    REQ --> CLS
+    REQ --> CS
+    CLS --> ROUTER
+    CS --> ROUTER
+    ROUTER -- "no, p ≥ 0.5" --> REMOVE_FAST["REMOVE<br/>decided by: fast"]
+    ROUTER -- "no, p < 0.5" --> ALLOW_FAST["ALLOW<br/>decided by: fast"]
+    ROUTER -- "yes: escalate" --> JUDGE
+    JUDGE --> UNSURE
+    JUDGE -. "error, timeout,<br/>or LLM tier off" .-> REVIEW
+    UNSURE -- "no, violates" --> REMOVE_LLM["REMOVE<br/>decided by: llm"]
+    UNSURE -- "no, doesn't" --> ALLOW_LLM["ALLOW<br/>decided by: llm"]
+    UNSURE -- yes --> REVIEW["REVIEW<br/>decided by: human<br/>(the platform's moderator queue)"]
+```
+
+A comment with no text, only a GIF or an image, is allowed without scoring, and the decision says its media wasn't
+checked.
+
+**The classifier scores; the router decides.** Models output probabilities, and the thresholds and the policy live
+in the config. Changing how much is escalated needs no retraining.
+
+**Escalation isn't only uncertainty.** With `confidence_plus_context`, a comment the classifier is confident about is
+still escalated if its verdict probably depends on the parent, which a comment-only model can't see. Comparing this
+with `confidence_only` at equal budgets is RQ2.
+
+**Failures never remove a comment.** If the LLM tier errors, times out or is turned off, an escalated comment goes to
+review (or is allowed, if `human.on_llm_unavailable = "allow"`).
+
+**Several tasks.** Each task (toxicity now, off-topic later) has its own classifier and thresholds. Across tasks, a
+confident violation (REMOVE) beats a doubt (REVIEW), which beats ALLOW.
+
+## Tier interfaces
+
+All types are in [src/modcascade/common/contract.py](../src/modcascade/common/contract.py) (pydantic, no torch).
+
+### Fast tier — [classifier/tier.py](../src/modcascade/classifier/tier.py)
+
+```python
+class FastTier:
+    def score(self, requests: Sequence[ModerationRequest]) -> list[FastScores]: ...   # blocking, batched
+    versions: dict[str, str]                                                        # model ids for the audit log
+
+@dataclass
+class FastScores:
+    p_violation: dict[str, float]        # task → calibrated P(violation)
+    context_sensitivity: float | None    # None when there's no parent or no estimator
+```
+
+Each model is a folder from `modcascade.classifier.train`, with `moderation_card.json` (task, input format,
+temperature, dev metrics). `Scorer` in [model.py](../src/modcascade/classifier/model.py) loads one folder and is also
+used by prediction, calibration and the benchmark.
+
+### Router — [routing/policies.py](../src/modcascade/routing/policies.py), [routing/router.py](../src/modcascade/routing/router.py)
+
+```python
+class EscalationPolicy(Protocol):
+    def score(self, p_violation, context_sensitivity=None) -> np.ndarray: ...   # works on scalars and arrays
+
+ConfidenceOnly()                         # 1 − max(p, 1 − p)
+ConfidencePlusContext(weight)            # 1 − max(p, 1 − p) + weight × context_sensitivity
+
+def route_task(task: TaskSpec, p_violation, context_sensitivity, policy) -> TaskScore  # route: allow | remove | escalate
+def threshold_for_budget(scores, budget) -> float   # the live threshold that escalates ~budget of comments
+```
+
+### LLM tier — interface in [routing/llm_tier.py](../src/modcascade/routing/llm_tier.py), implemented in `llm/`
+
+```python
+class LLMTier(Protocol):
+    async def judge(self, request: ModerationRequest, task: TaskSpec) -> LLMVerdict: ...
+    async def aclose(self) -> None: ...
+
+class LLMVerdict(BaseModel):
+    task: str
+    violates: bool
+    p_violation: float | None      # from the label token's probability
+    agreement: float | None        # share of samples agreeing, if sampled
+    reasoning: str                 # shown to moderators
+    model: str
+    prompt_tokens: int
+    completion_tokens: int
+    error: str | None              # set when the call failed; the verdict is then ignored
+```
+
+The service loads it by name: `[llm] enabled = true, factory = "llm.tier:create"`, where `create(settings)` returns an
+`LLMTier`. `task.llm_policy` is the path of the policy text to prompt with. Unsure verdicts go to review:
+uncertainty is `1 − max(p, 1 − p)` from `p_violation`, else `1 − agreement` (`policies.llm_uncertainty`).
+
+### Human tier
+
+There is no human-tier code at runtime: a `Decision` with `action = review`, a reason key and an explanation is the
+hand-off. The platform puts it in its moderator queue. For the experiments, `eval/human_tier.py` (to do) simulates
+reviewers with gold labels: an upper bound, not measured human accuracy (decision log D16).
+
+### Pipeline and service
+
+```python
+class ModerationPipeline:                       # routing/pipeline.py
+    async def moderate(self, requests: Sequence[ModerationRequest]) -> list[Decision]: ...
+
+class Decision(BaseModel):
+    decision_id: str
+    comment_id: str
+    action: Action                 # allow | remove | review
+    reason: str | None             # a community reason key, e.g. "harassment"; None for allow
+    decided_by: Tier               # rule | fast | llm | human
+    explanation: str | None        # LLM reasoning or a score summary
+    scores: list[TaskScore]        # per task: p_violation, confidence, context_sensitivity, escalation_score, route
+    llm: list[LLMVerdict]
+    latency_ms: float
+    model_versions: dict[str, str]
+```
+
+| Method | Path | Body → response |
+|---|---|---|
+| POST | `/v1/moderate` | `ModerationRequest` → `Decision` |
+| POST | `/v1/moderate/batch` | `{"items": [ModerationRequest, ...]}` (up to 256) → `{"decisions": [...]}` |
+| GET | `/v1/info` | model versions, tasks and their reason keys |
+| GET | `/healthz`, `/readyz` | liveness and readiness |
+
+Clients send `Authorization: Bearer $MODERATION_API_KEY`. The service gathers comments from concurrent requests into
+one GPU batch ([service/batching.py](../src/modcascade/service/batching.py)) and returns 503 if the fast tier fails.
+Run one worker per GPU:
+
+```bash
+MODERATION_CONFIG=config/moderation.toml uvicorn modcascade.service.app:app --workers 1
+```
+
+## Research and live paths
+
+| | Research (offline) | Live (service) |
+|---|---|---|
+| Fast tier | `classifier.predict` writes `results/classifier/*.jsonl` | `FastTier.score` per batch |
+| LLM tier | `llm/` runs each context condition over the whole test set once | `LLMTier.judge` per escalated comment |
+| Routing | `routing.sweep` ranks the whole test set and escalates the top budget % | `route_task` with the threshold `routing.sweep` fit on validation |
+| Human tier | oracle simulation with gold labels | `review` decisions go to the platform's queue |
+
+Both paths call the same `EscalationPolicy.score`.
+
+## Data flow for the experiments
+
+```mermaid
+flowchart LR
+    RAW["data/raw/CCC.csv"] --> PRE["data/preprocess.py<br/>data/split_data.py"]
+    PRE --> MAN["data/splits/split_manifest.csv<br/>(frozen, committed)"]
+    RAW --> CONV["modcascade.data.ccc"]
+    MAN --> CONV
+    CONV --> JSONL["data/processed/ccc/<br/>{train,validation,test}.jsonl"]
+    JSONL --> TRAIN["classifier.train"] --> MODELS["models/"]
+    MODELS --> PRED["classifier.predict"] --> CPRED["results/classifier/"]
+    JSONL --> LLMRUN["llm/ runs"] --> LPRED["results/llm/"]
+    CPRED --> SWEEP["routing.sweep"]
+    LPRED --> SWEEP
+    SWEEP --> OUT["results/routing/ (RQ2)<br/>+ deploy threshold"]
+```
+
+## Code layout
+
+| Path | What it is |
+|---|---|
+| `src/modcascade/common/` | `contract.py` (service types), `schema.py` (research file formats), `settings.py` (config), `text.py` (normalization) |
+| `src/modcascade/classifier/` | the fast tier: training, calibration, inference, prediction files, benchmark |
+| `src/modcascade/routing/` | policies, router, pipeline, LLM-tier interface, decision log, RQ2 sweep |
+| `src/modcascade/service/` | the FastAPI service and the micro-batcher |
+| `src/modcascade/eval/` | metrics; frontier plots and the human-tier simulation to come |
+| `src/modcascade/data/` | converts the frozen CCC split to the shared JSONL schema |
+| `llm/` | the LLM tier, its own uv project (`llm/src/llm`) |
+| `data/` | data scripts (preprocessing, split, audit) and the split manifest; raw and processed data are gitignored |
+| `config/` | service config example |
+| `tests/` | `pytest` with fake tiers |

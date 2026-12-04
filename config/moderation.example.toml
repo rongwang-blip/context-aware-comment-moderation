@@ -1,0 +1,41 @@
+# Moderation service config. Copy to config/moderation.toml and set MODERATION_CONFIG to its path.
+# Relative paths are resolved against this file's folder.
+
+[service]
+device = "auto"            # "auto", "cpu", "cuda", "cuda:1"
+max_batch_size = 32        # comments per GPU call
+max_wait_ms = 5            # how long the batcher waits to fill a batch
+api_key_env = "MODERATION_API_KEY"   # clients send "Authorization: Bearer <key>"; unset means no auth (dev only)
+decision_log = "../results/decisions.jsonl"
+
+# One entry per policy. `reason` is the community reason key used for removals and reports
+# (e.g. spam, harassment, hate, violence, sexual, off_topic, other).
+[[tasks]]
+name = "toxicity"
+model = "../models/toxicity"
+reason = "harassment"
+decision_threshold = 0.5
+escalation_threshold = 0.3   # from `python -m modcascade.routing.sweep --deploy-budget 0.1`
+llm_policy = "../llm/policies/toxicity.md"
+
+# [[tasks]]
+# name = "off_topic"
+# model = "../models/off_topic"
+# reason = "off_topic"
+# escalation_threshold = 0.3
+# llm_policy = "../llm/policies/offtopic.md"
+
+[routing]
+policy = "confidence_plus_context"   # or "confidence_only"
+context_model = "../models/context_sensitivity"
+context_weight = 0.5                 # tuned on validation by routing.sweep
+
+[llm]
+enabled = false            # until the LLM tier is deployed: escalations go to human review
+# factory = "llm.tier:create"
+timeout_s = 30
+max_concurrency = 8
+
+[human]
+uncertainty_threshold = 0.2      # an LLM verdict at least this unsure goes to review
+on_llm_unavailable = "review"    # or "allow"

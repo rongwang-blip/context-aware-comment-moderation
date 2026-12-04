@@ -248,3 +248,6 @@ checkpoints/
 
 # Experiment outputs (predictions, sweeps, plots)
 results/
+
+# Local integrations with other projects (not part of the class project)
+integrations/

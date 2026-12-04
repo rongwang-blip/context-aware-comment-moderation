@@ -1,19 +1,28 @@
 # data/
 
-Preprocessing scripts write `processed/{dataset}/{train,dev,test}.jsonl` in the
-schema defined in [common/schema.py](../common/schema.py) (see the top-level README).
-`raw/` and `processed/` are gitignored: never commit data.
+Raw and processed data are gitignored: never commit data. The split manifest is the exception: it is committed so
+both of us train and evaluate on the same comments.
 
-| Dataset | Owner | Script | Status |
-|---|---|---|---|
-| Civil Comments in Context (CCC), Xenos et al. 2021 | Member B | [scripts/prepare_ccc.py](scripts/prepare_ccc.py) | todo |
-| YNACC, Napoles et al. 2017 (Yahoo Webscope request) | Member A | [scripts/prepare_ynacc.py](scripts/prepare_ynacc.py) | todo |
-| Fallback: One Million Posts, Schabus et al. 2017 | Member A | — | only if YNACC unavailable by Dec 4 |
+## CCC pipeline
 
-## Tasks
-- [ ] CCC: download, map in-context / out-of-context labels to `label_with_context` / `label_without_context`, set `context_flip`, use `label_with_context` as `label`.
-- [ ] CCC: fixed train/dev/test split with a seed; make sure the test set has enough context-flip cases to report on.
-- [ ] YNACC: request access **now**; go/no-go decision by **Dec 4**.
-- [ ] YNACC: off-topic labels (with article vs. with conversation), headline, prior comments in thread order.
-- [ ] If falling back to One Million Posts: comments are German, so the classifier must switch to mDeBERTa-v3.
-- [ ] Record dataset sizes and label balance here once processed.
+| Step | Script | Output |
+|---|---|---|
+| 1. Clean, label (strict majority), drop 50/50 ties | `preprocess.py` | `processed/CCC_clean.csv` |
+| 2. Audit duplicates and overlaps | `audit_split.py` | printed report |
+| 3. Grouped, jointly stratified split (seed 42) | `split_data.py` | `splits/split_manifest.csv` (committed), `splits/*.csv` |
+| 4. Convert to the shared JSONL schema | `python -m modcascade.data.ccc` | `processed/ccc/{train,validation,test}.jsonl` |
+
+Step 4 reads `raw/CCC.csv` and the manifest, applies the same label rules, and checks the counts against the frozen
+split. The classifier, routing and LLM code read its JSONL ([schema.py](../src/modcascade/common/schema.py)).
+
+| Split | Comments | Toxic (with context) | Context flips |
+|---|---:|---:|---:|
+| train | 5,584 | 63 | 291 |
+| validation | 1,950 | 22 | 101 |
+| test | 2,216 | 25 | 116 |
+
+Rationale for these choices: the decision log (D04–D11).
+
+## Other datasets
+YNACC isn't available. Any second dataset (e.g. One Million Posts for off-topic) is optional and reported
+separately (decision log D01.1).

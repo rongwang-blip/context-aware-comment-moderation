@@ -1,6 +1,6 @@
 """Simulated oracle human review of the top-k% most uncertain escalated comments."""
 
-from common import schema  # noqa: F401
+from modcascade.common import schema  # noqa: F401
 
 
 def main() -> None:

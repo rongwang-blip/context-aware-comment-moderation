@@ -1,0 +1,54 @@
+[project]
+name = "context-aware-comment-moderation"
+version = "0.1.0"
+description = "Cascaded comment moderation: fast classifier, LLM, human review"
+readme = "README.md"
+requires-python = ">=3.12"
+# The base install is enough for a client of the service (modcascade.common.contract): no torch.
+dependencies = [
+    "httpx>=0.28",
+    "numpy>=1.26",
+    "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+# Fast tier: training, calibration and inference
+ml = [
+    "accelerate>=1.0",
+    "protobuf>=4",
+    "scikit-learn>=1.5",
+    "sentencepiece>=0.2",
+    "torch>=2.4",
+    "transformers>=5.0",
+]
+# The moderation HTTP service (also needs ml)
+serve = [
+    "fastapi>=0.115",
+    # fastapi 0.165's built-in telemetry calls get_logger the pre-1.46 way
+    "opentelemetry-api<1.46",
+    "uvicorn[standard]>=0.30",
+]
+eval = [
+    "matplotlib>=3.9",
+    "pandas>=2.2",
+]
+# The LLM tier's vLLM runs in its own environment on Great Lakes (see llm/README.md); it pins its own torch.
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["src", "."]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/modcascade"]

@@ -7,15 +7,19 @@ See the top-level README for field descriptions.
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+# The checkout this package lives in (src/modcascade/common/ → repo root); MODCASCADE_ROOT overrides it, e.g. when
+# the package is installed elsewhere and the data and results live in a project folder
+REPO_ROOT = Path(os.environ.get("MODCASCADE_ROOT") or Path(__file__).resolve().parents[3])
 PROCESSED_DIR = REPO_ROOT / "data" / "processed"
 RESULTS_DIR = REPO_ROOT / "results"
 
 DATASETS = ("ccc", "ynacc")
-SPLITS = ("train", "dev", "test")
+# The names in data/splits/split_manifest.csv
+SPLITS = ("train", "validation", "test")
 CONDITIONS = {
     "ccc": ("comment", "parent"),
     "ynacc": ("comment", "headline", "thread"),
@@ -31,6 +35,8 @@ EXAMPLE_FIELDS = (
     "label_with_context",
     "label_without_context",
     "context_flip",
+    "tox_frac_with_context",
+    "tox_frac_without_context",
 )
 CLASSIFIER_PRED_FIELDS = (
     "id",

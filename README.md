@@ -11,24 +11,51 @@ to (simulated) human review.
 
 ## Layout and owners
 
-| Folder | Owner | Contents |
-|---|---|---|
-| [common/](common/) | joint | Shared schema + JSONL I/O. Change only by agreement. |
-| [data/](data/) | joint (B: CCC, A: YNACC) | Download + preprocessing into the shared schema |
-| [classifier/](classifier/) | Member B | DeBERTa-v3 fast tier, calibration, context-sensitivity estimator |
-| [llm/](llm/) | Member A | vLLM serving, policy prompts, context conditions (RQ3) |
-| [routing/](routing/) | Member B | Offline routing policies + escalation-budget sweeps (RQ2) |
-| [eval/](eval/) | joint | Metrics, frontier plots (RQ1), human-tier simulation, error analysis |
-| [demo/](demo/) | joint | Moderator-view prototype (lowest priority) |
-| `results/` | — | Gitignored model outputs |
+See [docs/architecture.md](docs/architecture.md) for the system diagram and each tier's interface.
 
-Run everything from the repo root as modules, e.g. `python -m classifier.train`.
+| Path | Owner | Contents |
+|---|---|---|
+| [src/modcascade/common/](src/modcascade/common/) | joint | Shared data schema, service types ([contract.py](src/modcascade/common/contract.py)), text normalization, config. Change only by agreement. |
+| [src/modcascade/classifier/](src/modcascade/classifier/) | Member B | DeBERTa-v3 fast tier, calibration, context-sensitivity estimator |
+| [src/modcascade/routing/](src/modcascade/routing/) | Member B | Escalation policies, the live cascade, offline budget sweeps (RQ2) |
+| [src/modcascade/service/](src/modcascade/service/) | Member B | The moderation HTTP service (FastAPI, dynamic batching) |
+| [src/modcascade/data/](src/modcascade/data/) | Member B | Converts the frozen CCC split to the shared JSONL schema |
+| [src/modcascade/eval/](src/modcascade/eval/) | joint | Metrics, frontier plots (RQ1), human-tier simulation, error analysis |
+| [llm/](llm/) | Member A | LLM tier (its own uv project): vLLM serving, policy prompts, context conditions (RQ3); plugs into routing via [llm_tier.py](src/modcascade/routing/llm_tier.py) |
+| [data/](data/) | Member A | Preprocessing, the grouped stratified split and its frozen manifest |
+| [demo/](demo/) | joint | Moderator-view prototype (lowest priority) |
+| [docs/](docs/) | joint | Architecture |
+| [config/](config/) | — | Service config example |
+| [tests/](tests/) | — | `pytest`: routing, service, preprocessing |
+| `models/`, `results/`, `checkpoints/` | — | Gitignored model folders and outputs |
+
+```bash
+uv sync --extra ml --extra serve --extra eval   # or: pip install -e ".[ml,serve,eval]"
+pytest
+python -m modcascade.data.ccc                   # data/processed/ccc/*.jsonl from the frozen split
+```
+
+Commands run as modules of the `modcascade` package, e.g. `python -m modcascade.classifier.train`.
+
+## System
+
+```text
+Comment platform ──HTTP──▶ modcascade.service ──▶ modcascade.routing.pipeline
+                                                    ├─ fast tier: calibrated classifiers + context estimator
+                                                    ├─ escalate? routing.policies (the same rule the RQ2 sweep evaluates)
+                                                    ├─ LLM tier for escalated comments (llm/, via routing/llm_tier.py)
+                                                    └─ human review for unsure or failed LLM verdicts
+                                                 ◀── Decision: allow | remove | review, reason key, explanation
+```
+
+Serve with `MODERATION_CONFIG=config/moderation.toml uvicorn modcascade.service.app:app` (see
+[config/moderation.example.toml](config/moderation.example.toml)).
 
 ## Shared formats (the parallel-work contract)
 
-Field names live in [common/schema.py](common/schema.py). All files are JSONL, one row per comment, joined on `id`.
+Field names live in [schema.py](src/modcascade/common/schema.py). All files are JSONL, one row per comment, joined on `id`.
 
-**Processed data:** `data/processed/{ccc,ynacc}/{train,dev,test}.jsonl`
+**Processed data:** `data/processed/{ccc,ynacc}/{train,validation,test}.jsonl`, from the frozen split in `data/splits/split_manifest.csv`
 
 | field | type | notes |
 |---|---|---|
@@ -41,6 +68,8 @@ Field names live in [common/schema.py](common/schema.py). All files are JSONL, o
 | `label_with_context` | int \| null | CCC only: label from annotators who saw the parent |
 | `label_without_context` | int \| null | CCC only: label from annotators who did not |
 | `context_flip` | bool \| null | CCC only: the two labels differ |
+| `tox_frac_with_context` | float \| null | CCC only: share of with-context annotators who said toxic |
+| `tox_frac_without_context` | float \| null | CCC only: share of without-context annotators who said toxic |
 
 **Classifier predictions:** `results/classifier/{dataset}_{split}.jsonl`
 
