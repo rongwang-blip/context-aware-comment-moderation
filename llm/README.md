@@ -1,6 +1,6 @@
 # llm/ (LLM tier, RQ3)
 
-**Owner: Member A.** Open-weight LLMs served with vLLM on Great Lakes, prompted with a written community policy and a
+**Owner: Member A.** Open-weight LLMs served with vLLM (locally or on Great Lakes), prompted with a written community policy and a
 varying amount of thread context. The same code judges escalated comments in the live service and runs the offline
 experiments.
 
@@ -13,7 +13,7 @@ experiments.
 | Offline runner that writes the experiment files ([src/llm/run.py](src/llm/run.py)) | done |
 | Config, `modcascade llm-check`, the UI's LLM step, fallback to human review on failures | done |
 | A fake tier to try everything without a model (`modcascade.routing.fake_llm`) | done |
-| **Serving the model on Great Lakes** ([serve.sh](serve.sh)) | **yours**: template, fill in the account |
+| **Serving the model**: local GPU, Great Lakes ([serve.sh](serve.sh)) or a local server | **yours** (step 1) |
 | **The policy text** ([policies/toxicity.md](policies/toxicity.md)) | **yours**: draft |
 | **The prompt**: `build_messages` in [src/llm/prompts.py](src/llm/prompts.py) | **yours**: TODO |
 | **Reading the answer**: `parse_response` in [src/llm/prompts.py](src/llm/prompts.py) | **yours**: TODO |
@@ -33,12 +33,32 @@ uv run modcascade doctor
 uv run modcascade setup                            # data, the fast tier, config/moderation.toml
 ```
 
-vLLM is **not** in this environment: it pins its own torch, so it runs as a separate server (step 1). The tier talks
+The model server (e.g. vLLM) is **not** in this environment: it pins its own torch, so it runs as a separate server (step 1). The tier talks
 to it over HTTP. Your existing scripts still work, e.g. `cd llm && uv run python ../data/split_data.py`.
 
 ## Step 1: serve the model
 
-On Great Lakes, once:
+The tier talks to any server with an OpenAI-compatible `/v1/chat/completions`: set `[llm.options] base_url` and
+`model` to match. Serve it wherever there's a GPU that fits; `gpt-oss-safeguard-20b` needs about 16 GB of GPU memory or
+more.
+
+| Where | How | `base_url` |
+|---|---|---|
+| A local GPU (Linux/WSL, ≥ 24 GB) | `pip install vllm` in its own venv, then `vllm serve openai/gpt-oss-safeguard-20b --port 8001` | `http://localhost:8001/v1` |
+| Great Lakes | [serve.sh](serve.sh) (below) | via an SSH tunnel: `http://localhost:8001/v1` |
+| Laptop / Mac, no big GPU | Ollama, LM Studio or llama.cpp `llama-server`; slow without a GPU | e.g. Ollama: `http://localhost:11434/v1` |
+
+**Check log-probabilities.** `p_violation` comes from the log-probabilities of the label token, which vLLM returns.
+Other servers may not; `modcascade llm-check` flags a missing `p_violation`. Without it, unsure verdicts can't be sent
+to review, unless you sample several answers and report `agreement` instead.
+
+**Speed.** The test set is about 2,200 comments per context condition, and the model reasons before it answers. Use a
+GPU for the experiment runs. On a laptop, a small instruction model is fine for building and debugging the prompt;
+switch `model` for the final runs.
+
+### On Great Lakes
+
+Once:
 
 ```bash
 python3 -m venv ~/vllm-env && ~/vllm-env/bin/pip install vllm
@@ -58,7 +78,7 @@ ssh -N -L 8001:<node>:8001 <uniqname>@greatlakes.arc-ts.umich.edu
 curl localhost:8001/v1/models
 ```
 
-Or run everything on Great Lakes. The service and the offline runner only need the URL.
+Or run the service and the experiment runs on Great Lakes too: they only need the URL.
 
 ## Step 2: policy and prompt
 
@@ -161,7 +181,7 @@ review. It never gets removed because of a failure.
 | [policies/](policies/) | policy texts, referenced by each task's `llm_policy` in the config |
 
 ## Tasks
-- [ ] vLLM serving `openai/gpt-oss-safeguard-20b` on Great Lakes (step 1); record the GPU type and memory.
+- [ ] Serve `openai/gpt-oss-safeguard-20b` (step 1): local GPU or Great Lakes; record the GPU type and memory.
 - [ ] Policy text and prompt (step 2); iterate on validation only.
 - [ ] `p_violation` from the final answer's label token.
 - [ ] `llm-check` passes (step 3); tier on in the service (step 4).
