@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 # The base install is enough for a client of the service (modcascade.common.contract): no torch.
 dependencies = [
+    # The LLM tier (llm/, a workspace member): its client side, which the service imports. vLLM itself runs as a
+    # separate server in its own environment (llm/serve.sh), so it isn't a dependency here.
+    "llm",
     "httpx>=0.28",
     "numpy>=1.26",
     "pydantic>=2.7",
@@ -43,6 +46,12 @@ dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
 ]
+
+[tool.uv.workspace]
+members = ["llm"]
+
+[tool.uv.sources]
+llm = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

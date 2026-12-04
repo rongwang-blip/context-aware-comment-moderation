@@ -1,52 +1,171 @@
 # llm/ (LLM tier, RQ3)
 
-**Owner: Member A.**
+**Owner: Member A.** Open-weight LLMs served with vLLM on Great Lakes, prompted with a written community policy and a
+varying amount of thread context. The same code judges escalated comments in the live service and runs the offline
+experiments.
 
-Open-weight LLMs served with vLLM on Great Lakes, prompted with a written
-community policy plus a varying amount of thread context.
+## What's already in place, and what's yours
 
-**Reads:** `data/processed/{dataset}/test.jsonl` (and dev for prompt iteration)
-**Writes:** `results/llm/{model}/{dataset}/{condition}.jsonl` with
-`id, label, p_positive, agreement, reasoning, prompt_tokens, completion_tokens, latency_ms`
-(see [common/schema.py](../src/modcascade/common/schema.py)).
+| Part | Status |
+|---|---|
+| The interface the service calls ([routing/llm_tier.py](../src/modcascade/routing/llm_tier.py)) | done |
+| HTTP client to vLLM, token counts, timeouts, errors ([src/llm/tier.py](src/llm/tier.py)) | done |
+| Offline runner that writes the experiment files ([src/llm/run.py](src/llm/run.py)) | done |
+| Config, `modcascade llm-check`, the UI's LLM step, fallback to human review on failures | done |
+| A fake tier to try everything without a model (`modcascade.routing.fake_llm`) | done |
+| **Serving the model on Great Lakes** ([serve.sh](serve.sh)) | **yours**: template, fill in the account |
+| **The policy text** ([policies/toxicity.md](policies/toxicity.md)) | **yours**: draft |
+| **The prompt**: `build_messages` in [src/llm/prompts.py](src/llm/prompts.py) | **yours**: TODO |
+| **Reading the answer**: `parse_response` in [src/llm/prompts.py](src/llm/prompts.py) | **yours**: TODO |
+| Sampling for `agreement`, the comparison model, RQ3 analysis | yours, optional parts later |
 
-Run every condition over the **full** test set once. Routing selects from
-these files offline, so the LLM never needs rerunning per budget.
+Until the two TODO functions are written, turning the tier on is safe: they raise, and every escalated comment goes to
+human review, just as with the tier off.
 
-## Files
-- [policies/toxicity.md](policies/toxicity.md), [policies/offtopic.md](policies/offtopic.md): natural-language policies, written as a site owner would.
-- [prompts.py](prompts.py): build the prompt for each context condition.
-- [run.py](run.py): batch inference through vLLM, parse label + probability, write predictions.
-- [serve.sh](serve.sh): Slurm job script for Great Lakes.
+## Step 0: environment
 
-## Plugging into the live service
-The service calls the LLM tier for escalated comments through the interface in
-[routing/llm_tier.py](../src/modcascade/routing/llm_tier.py). Provide a factory, e.g. `llm/tier.py`:
+`llm/` is part of the repo's uv workspace, so one environment has everything:
 
-```python
-async def judge(self, request: ModerationRequest, task: TaskSpec) -> LLMVerdict: ...
-async def aclose(self) -> None: ...
-
-def create(settings: Settings) -> YourTier: ...   # config: [llm] enabled = true, factory = "llm.tier:create"
+```bash
+git pull
+uv sync --extra ml --extra serve --extra eval     # from the repo root (works from llm/ too)
+uv run modcascade doctor
+uv run modcascade setup                            # data, the fast tier, config/moderation.toml
 ```
 
-`request` has the comment, parent, thread title and prior comments; `task.llm_policy` is the policy file to prompt
-with. Return `p_violation` (and `agreement` if sampled), so the router can send unsure verdicts to human review.
-Raising or timing out is safe: the comment goes to review. Until this exists, escalations go straight to review.
+vLLM is **not** in this environment: it pins its own torch, so it runs as a separate server (step 1). The tier talks
+to it over HTTP. Your existing scripts still work, e.g. `cd llm && uv run python ../data/split_data.py`.
 
-## Context conditions
-| Dataset | Conditions |
+## Step 1: serve the model
+
+On Great Lakes, once:
+
+```bash
+python3 -m venv ~/vllm-env && ~/vllm-env/bin/pip install vllm
+```
+
+Then:
+
+```bash
+sbatch llm/serve.sh            # fill in --account first; check the partition's GPUs fit the model
+squeue -u $USER                # note the node
+```
+
+To reach it from your laptop, open a tunnel, then check that vLLM answers:
+
+```bash
+ssh -N -L 8001:<node>:8001 <uniqname>@greatlakes.arc-ts.umich.edu
+curl localhost:8001/v1/models
+```
+
+Or run everything on Great Lakes. The service and the offline runner only need the URL.
+
+## Step 2: policy and prompt
+
+Write the policy in [policies/toxicity.md](policies/toxicity.md), as a site owner would. Then fill in the two
+functions in [src/llm/prompts.py](src/llm/prompts.py); their docstrings give the details.
+
+- **`build_messages(policy, request, context)`** returns the chat messages.
+  - `context` is `comment`, `parent` or `thread`: how much of `request.parent_text`, `request.thread.title` and
+    `request.prior_comments` to include. This is RQ3.
+  - Never include labels. The request doesn't carry them.
+- **`parse_response(body)`** returns `(violates, p_violation, reasoning)` from vLLM's response.
+  - `p_violation` comes from the label token's log-probabilities in the **final answer**, not the reasoning. The
+    request already asks for them.
+  - Raise `ValueError` if there's no usable label.
+
+## Step 3: check it
+
+With the tunnel open and the config's `[llm.options]` pointing at it:
+
+```bash
+uv run modcascade llm-check --factory llm.tier:create
+uv run modcascade llm-check --factory llm.tier:create --text "Yeah, great job." --parent "We lost every game."
+```
+
+`llm-check` calls your tier on sample comments, prints each verdict, and checks it against the contract:
+- `p_violation` is in range and agrees with `violates`
+- the reasoning isn't empty
+- the token counts are set
+
+It exits non-zero if anything is off. The tests in `tests/test_llm_tier.py` check the HTTP side with a mocked vLLM:
+`uv run pytest tests/test_llm_tier.py`.
+
+## Step 4: turn it on in the service
+
+In `config/moderation.toml`:
+
+```toml
+[llm]
+enabled = true
+factory = "llm.tier:create"
+timeout_s = 30
+
+[llm.options]
+base_url = "http://localhost:8001/v1"
+model = "openai/gpt-oss-safeguard-20b"
+context = "parent"
+# temperature = 0.0, max_tokens = 1024, extra_body = { reasoning_effort = "low" }, api_key_env = "VLLM_KEY"
+```
+
+Then run `uv run modcascade serve`, open http://localhost:8000/ui/ and click **Load demo comments**. Escalated comments
+now show the LLM step with its verdict and reasoning, and unsure verdicts go to review. The Configuration page sets how
+unsure counts as unsure (the LLM uncertainty threshold).
+
+## Step 5: the experiment runs
+
+```bash
+uv run python -m llm.run --condition comment --split validation --limit 50   # try a prompt on validation first
+uv run python -m llm.run --condition comment --split test
+uv run python -m llm.run --condition parent  --split test
+```
+
+Each run writes `results/llm/<model>/ccc/<condition>.jsonl`, one row per comment. The fields are `id, label,
+p_positive, agreement, reasoning, prompt_tokens, completion_tokens, latency_ms`
+([schema.py](../src/modcascade/common/schema.py)). An interrupted run resumes where it stopped. Then:
+
+```bash
+uv run python -m modcascade.routing.sweep --llm results/llm/gpt-oss-safeguard-20b/ccc/parent.jsonl
+```
+
+This gives final macro-F1 and LLM tokens per comment at each escalation budget (RQ1, RQ2). Comparing the `comment`
+and `parent` files gives RQ3.
+
+**Ground rules** (decision log): iterate on the prompt with **validation** only, and run test once with the frozen
+prompt (D13). Labels never go into prompts (D07).
+
+## The contract, for reference
+
+`judge(request, task) -> LLMVerdict`, called once per escalated comment and task:
+
+| Field | Meaning |
 |---|---|
-| CCC | `comment`, `parent` |
-| YNACC | `comment`, `headline`, `thread` |
+| `task` | `task.name` |
+| `violates` | the label |
+| `p_violation` | P(violation) from the label token's probability. Needed to send unsure verdicts to review. |
+| `agreement` | optional: the share of n samples agreeing with `violates` (`[llm.options] samples`, if you add sampling) |
+| `reasoning` | shown to moderators |
+| `model`, `prompt_tokens`, `completion_tokens` | for the cost analysis |
+
+Raising, or taking longer than `timeout_s`, is fine: the router treats it as "LLM unavailable" and the comment goes to
+review. It never gets removed because of a failure.
+
+## Files
+
+| File | What it is |
+|---|---|
+| [src/llm/prompts.py](src/llm/prompts.py) | **the prompt and the parsing (TODO)** |
+| [src/llm/tier.py](src/llm/tier.py) | the live tier: vLLM client, `create(settings)` factory |
+| [src/llm/run.py](src/llm/run.py) | offline runs over a split, per context condition |
+| [serve.sh](serve.sh) | Slurm job that serves the model with vLLM |
+| [policies/](policies/) | policy texts, referenced by each task's `llm_policy` in the config |
 
 ## Tasks
-- [ ] Get YNACC access (see [data/README.md](../data/README.md)); go/no-go by Dec 4.
-- [ ] vLLM smoke test of `openai/gpt-oss-safeguard-20b` on Great Lakes; record GPU type and memory.
-- [ ] Policy prompts; iterate on CCC dev only.
-- [ ] Get `p_positive` from the logprob of the label token in the final answer, not the reasoning.
-- [ ] Sampling-based `agreement` (n ≈ 5) for the human-tier ranking. A subset is fine if it's too slow.
-- [ ] Full CCC test runs for `comment` and `parent` **by Dec 6**.
-- [ ] YNACC conditions.
-- [ ] General instruction-tuned comparison model (subset is OK).
+- [ ] vLLM serving `openai/gpt-oss-safeguard-20b` on Great Lakes (step 1); record the GPU type and memory.
+- [ ] Policy text and prompt (step 2); iterate on validation only.
+- [ ] `p_violation` from the final answer's label token.
+- [ ] `llm-check` passes (step 3); tier on in the service (step 4).
+- [ ] Test runs for `comment` and `parent` (step 5).
+- [ ] Optional: sampling-based `agreement` for the human-tier ranking (a subset is fine).
+- [ ] Optional: a general instruction-tuned comparison model (`[llm.options] model`, run.py on a subset).
 - [ ] RQ3 analysis: score vs. tokens per condition, broken out on context-flip cases.

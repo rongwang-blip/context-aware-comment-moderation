@@ -93,7 +93,7 @@ def check_config() -> list[Check]:
         from modcascade.common.settings import load_settings
 
         settings = load_settings(CONFIG)
-    except Exception as error:  # noqa: BLE001: any problem with the file is the finding
+    except Exception as error:  # noqa: BLE001 -- any problem with the file is the finding
         return [Check("Config", "fail", f"doesn't load: {error}", f"Fix {CONFIG} or rerun `modcascade setup --force`")]
 
     checks = [Check("Config", "ok", str(CONFIG.relative_to(schema.REPO_ROOT)))]
@@ -105,6 +105,24 @@ def check_config() -> list[Check]:
         checks.append(Check(f"Model: {name}", "ok" if ok else "fail", str(path),
                             "" if ok else "modcascade setup (or train it: see docs/usage.md)"))
     return checks
+
+
+def check_llm() -> Check:
+    from modcascade.cli import CONFIG
+    from modcascade.common.settings import load_settings
+    from modcascade.routing.llm_tier import load_llm_tier
+
+    try:
+        settings = load_settings(CONFIG)
+    except Exception:  # noqa: BLE001 -- the config check reports it
+        return Check("LLM tier", "warn", "unknown: the config doesn't load")
+    if not settings.llm.enabled:
+        return Check("LLM tier", "warn", "off: escalated comments go to human review", "llm/README.md to turn it on")
+    try:
+        load_llm_tier(settings)
+    except Exception as error:  # noqa: BLE001 -- the failure is the finding
+        return Check("LLM tier", "fail", f"{settings.llm.factory} doesn't load: {error!r}", "Check [llm] factory")
+    return Check("LLM tier", "ok", f"{settings.llm.factory}", "modcascade llm-check calls it on sample comments")
 
 
 def check_ui() -> list[Check]:
@@ -138,7 +156,10 @@ def check_port(port: int = 8000) -> Check:
 def run_checks() -> list[Check]:
     checks = [check_python(), *check_packages(), check_gpu(), *check_data()]
     if not any(c.status == "fail" for c in checks if c.name.startswith("Packages")):
-        checks += [*check_config(), *check_ui()]
+        checks += [*check_config()]
+        if any(c.name == "Config" and c.status == "ok" for c in checks):
+            checks.append(check_llm())
+        checks += check_ui()
     checks.append(check_port())
     return checks
 

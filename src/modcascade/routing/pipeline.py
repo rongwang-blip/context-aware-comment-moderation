@@ -232,6 +232,6 @@ class ModerationPipeline:
         try:
             async with self._llm_slots:
                 return await asyncio.wait_for(self.llm.judge(request, task), self.llm_timeout_s)
-        except Exception as error:  # noqa: BLE001: any LLM failure falls back to review
+        except Exception as error:  # noqa: BLE001 -- any LLM failure falls back to review
             logger.warning("LLM tier failed on comment %s (%s): %r", request.comment_id, task.name, error)
             return LLMVerdict(task=task.name, violates=False, error=repr(error) or type(error).__name__)

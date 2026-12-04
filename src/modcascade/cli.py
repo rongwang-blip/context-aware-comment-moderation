@@ -4,6 +4,7 @@
     modcascade setup     # data, the toxic-bert fast tier, and config/moderation.toml with a fitted threshold
     modcascade serve     # the service and the moderator UI, at http://localhost:8000/ui/
     modcascade dev       # for UI work: the service with auto-reload plus the UI's dev server
+    modcascade llm-check # call the configured LLM tier on sample comments and check its answers
     modcascade replay    # stream dataset comments through a running service
 
 Research steps (training, prediction, sweeps) keep their own commands: see docs/usage.md.
@@ -36,10 +37,23 @@ name = "toxicity"
 model = "{model}"
 reason = "harassment"
 escalation_threshold = {threshold:.6f}   # escalates ~{budget:.0%} of validation comments
+llm_policy = "{policy_file}"
 
 [routing]
 policy = "{policy}"
 {context}
+
+# The LLM tier for escalated comments (llm/README.md). Until it's on, escalations go to human review.
+# To try the cascade end to end without a model: factory = "modcascade.routing.fake_llm:create"
+[llm]
+enabled = false
+factory = "llm.tier:create"
+timeout_s = 30
+
+[llm.options]
+base_url = "http://localhost:8001/v1"   # the vLLM server (llm/serve.sh)
+model = "openai/gpt-oss-safeguard-20b"
+context = "parent"                      # how much thread context to show: comment | parent | thread
 """
 
 
@@ -68,7 +82,8 @@ def fit_config(model: Path, context_model: Path | None, weight: float, budget: f
         "# `modcascade setup --context-model PATH --force` for confidence + context routing."
     )
     return CONFIG_TEMPLATE.format(
-        model=_relative(model), threshold=threshold, budget=budget, policy=policy.name, context=context
+        model=_relative(model), threshold=threshold, budget=budget, policy=policy.name, context=context,
+        policy_file=_relative(schema.REPO_ROOT / "llm" / "policies" / "toxicity.md"),
     )
 
 
@@ -159,6 +174,48 @@ def dev(args: argparse.Namespace) -> None:
                 os.killpg(p.pid, signal.SIGKILL)
 
 
+def llm_check(args: argparse.Namespace) -> None:
+    """Loads the LLM tier the config names, calls it on sample comments (or --text), and checks every answer."""
+    import asyncio
+
+    from modcascade.common.contract import ModerationRequest
+    from modcascade.common.settings import load_settings
+    from modcascade.routing.llm_tier import SAMPLES, check_tier, load_llm_tier
+
+    settings = load_settings(args.config)
+    if args.factory:
+        settings.llm.enabled, settings.llm.factory = True, args.factory
+    if not settings.llm.enabled:
+        sys.exit("The LLM tier is off in the config: set [llm] enabled = true (or pass --factory module:function)")
+    tier = load_llm_tier(settings)
+    task = settings.tasks[0]
+    samples = [ModerationRequest(comment_id="check", text=args.text, parent_text=args.parent)] if args.text else SAMPLES
+
+    async def run():
+        try:
+            return await check_tier(tier, task, settings.llm.timeout_s, samples)
+        finally:
+            await tier.aclose()
+
+    print(f"LLM tier {settings.llm.factory}, task {task.name}, policy {task.llm_policy}\n")
+    failed = 0
+    for r in asyncio.run(run()):
+        v = r.verdict
+        print(f"── {r.request.text}")
+        if r.request.parent_text:
+            print(f"   (reply to: {r.request.parent_text})")
+        if v:
+            print(f"   violates={v.violates}  p={v.p_violation}  agreement={v.agreement}  {v.model}  "
+                  f"{v.prompt_tokens}+{v.completion_tokens} tokens  {r.seconds:.1f}s")
+            print(f"   reasoning: {v.reasoning[:300]}")
+        for problem in r.problems:
+            print(f"   ✗ {problem}")
+        failed += bool(r.problems)
+        print()
+    print("All answers follow the contract." if not failed else f"{failed} answer(s) have problems.")
+    sys.exit(1 if failed else 0)
+
+
 def replay(args: argparse.Namespace) -> None:
     import asyncio
 
@@ -194,6 +251,13 @@ def main(argv: list[str] | None = None) -> None:
     p = commands.add_parser("dev", help="the service with auto-reload plus the UI dev server, for UI work")
     p.add_argument("--port", type=int, default=8000, help="the service's port (the UI dev server is on 5173)")
     p.set_defaults(run=dev)
+
+    p = commands.add_parser("llm-check", help="call the configured LLM tier on sample comments and check its answers")
+    p.add_argument("--config", default=str(CONFIG))
+    p.add_argument("--factory", help="check this tier instead of the config's, e.g. llm.tier:create")
+    p.add_argument("--text", help="judge this comment instead of the samples")
+    p.add_argument("--parent", help="with --text: its parent comment")
+    p.set_defaults(run=llm_check)
 
     p = commands.add_parser("replay", help="stream dataset comments through a running service")
     p.add_argument("--url", default="http://localhost:8000")

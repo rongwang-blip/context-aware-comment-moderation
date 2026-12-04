@@ -81,7 +81,7 @@ class MicroBatcher(Generic[T, R]):
                 results = await loop.run_in_executor(self._executor, self.fn, [item for item, _ in live])
                 if len(results) != len(live):
                     raise RuntimeError(f"Batch function returned {len(results)} results for {len(live)} items")
-            except Exception as error:  # noqa: BLE001: handed to every caller in the batch
+            except Exception as error:  # noqa: BLE001 -- handed to every caller in the batch
                 logger.exception("A batch of %d failed", len(live))
                 for _, future in live:
                     if not future.done():

@@ -11,6 +11,7 @@ Everything you run in this repo, in one place. How it works: [architecture.md](a
 | Set up once | `uv run modcascade setup` |
 | **Run the backend and the UI** | `uv run modcascade serve`, then open http://localhost:8000/ui/ |
 | Work on the UI (hot reload) | `uv run modcascade dev`, then open http://localhost:5173/ui/ |
+| Check the LLM tier | `uv run modcascade llm-check` |
 | Tests | `uv run pytest` |
 
 The backend and frontend run as **one server**. `modcascade serve` serves the API and the built UI together; Node is
@@ -86,6 +87,21 @@ From another terminal, the same replay as the demo button: `modcascade replay --
 
 **API key.** Locally, no key is needed. To require one, start the service with `MODERATION_API_KEY=<key> modcascade
 serve` and enter the key in the UI. The service checks `Authorization: Bearer <key>` on every API call.
+
+### The LLM tier
+
+Until the LLM tier is on, escalated comments go straight to human review. To turn it on, follow
+**[llm/README.md](../llm/README.md)**: serve the model with vLLM, write the prompt, check it with `modcascade llm-check`,
+then set `[llm] enabled = true` in `config/moderation.toml` and restart.
+
+To see the whole cascade, LLM step included, before the real tier exists, use the stand-in tier, which is a word list
+and not a model:
+
+```toml
+[llm]
+enabled = true
+factory = "modcascade.routing.fake_llm:create"
+```
 
 ### Working on the UI
 

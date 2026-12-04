@@ -10,7 +10,7 @@ import hashlib
 import os
 import tomllib
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -51,6 +51,9 @@ class LLMSettings(BaseModel):
     factory: str | None = None
     timeout_s: float = Field(default=30.0, gt=0)
     max_concurrency: int = Field(default=8, ge=1)
+    # Anything the LLM tier needs, passed through untouched: [llm.options] in the config, settings.llm.options in the
+    # factory. E.g. base_url, model, context ("comment", "parent", "thread"), samples, temperature.
+    options: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _factory_present(self) -> LLMSettings:

@@ -102,7 +102,7 @@ async def _stream_demo(rt: Runtime, requests: list[ModerationRequest]) -> None:
     for start in range(0, len(requests), DEMO_BATCH):
         try:
             await rt.pipeline.moderate(requests[start : start + DEMO_BATCH])
-        except Exception:  # noqa: BLE001: a failed batch is logged and the demo goes on
+        except Exception:  # noqa: BLE001 -- a failed batch is logged and the demo goes on
             logger.exception("Demo replay batch failed")
         await asyncio.sleep(DEMO_DELAY_S)
 

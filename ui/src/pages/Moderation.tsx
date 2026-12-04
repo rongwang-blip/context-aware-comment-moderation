@@ -42,6 +42,11 @@ export default function ModerationPage({ info, onStatus }: {
     return () => clearInterval(timer);
   }, [refresh, live, recent.demo_running, info]);
 
+  // The "Streaming…" note is only true while the demo runs
+  useEffect(() => {
+    if (!recent.demo_running) setNote((n) => (n.startsWith("Streaming") ? "" : n));
+  }, [recent.demo_running]);
+
   const visible = useMemo(() => {
     const q = search.toLowerCase();
     return recent.items.filter(({ request, decision }) => {
