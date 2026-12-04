@@ -251,3 +251,6 @@ results/
 
 # Local integrations with other projects (not part of the class project)
 integrations/
+
+# Local service config (copy config/moderation.example.toml)
+config/moderation.toml

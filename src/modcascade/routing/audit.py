@@ -1,10 +1,11 @@
-"""Where decisions go after they're made: the audit log, and the recent-decisions view behind the moderator UI."""
+"""Where decisions go after they're made: the append-only audit log, and the store behind the moderator UI."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections import deque
+import sqlite3
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
@@ -47,17 +48,74 @@ class JsonlDecisionSink:
             logger.exception("Couldn't record %d decisions to %s", len(decisions), self.path)
 
 
-class RecentDecisions:
-    """The last `capacity` decisions with their requests, in memory, for the moderator UI. Newest first."""
+class DecisionStore:
+    """Decisions with the comments they were about, in SQLite, for the moderator UI. Newest first.
 
-    def __init__(self, capacity: int = 1000):
-        self._items: deque[tuple[ModerationRequest, Decision]] = deque(maxlen=capacity)
+    Survives restarts (unlike the service's memory) and can be wiped from the UI; the JSONL audit log is separate and
+    append-only. Keeps at most `max_rows`, dropping the oldest. ":memory:" keeps it in memory, e.g. for tests.
+    """
+
+    def __init__(self, path: str | Path = ":memory:", max_rows: int = 10_000):
+        self.max_rows = max_rows
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(str(path), check_same_thread=False)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute(
+            """CREATE TABLE IF NOT EXISTS decisions (
+                   seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                   decision_id TEXT NOT NULL UNIQUE,
+                   comment_id TEXT NOT NULL,
+                   action TEXT NOT NULL,
+                   decided_by TEXT NOT NULL,
+                   created_at TEXT NOT NULL,
+                   request TEXT NOT NULL,
+                   decision TEXT NOT NULL
+               )"""
+        )
+        self._db.commit()
+        self._lock = threading.Lock()
+
+    def _insert(self, rows: list[tuple]) -> None:
+        with self._lock:
+            self._db.executemany(
+                "INSERT OR REPLACE INTO decisions (decision_id, comment_id, action, decided_by, created_at, request, decision)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+            self._db.execute(
+                "DELETE FROM decisions WHERE seq <= (SELECT MAX(seq) FROM decisions) - ?", (self.max_rows,)
+            )
+            self._db.commit()
 
     async def record(self, requests: Sequence[ModerationRequest], decisions: Sequence[Decision]) -> None:
-        self._items.extend(zip(requests, decisions, strict=True))
+        rows = [
+            (d.decision_id, d.comment_id, d.action.value, d.decided_by.value, d.created_at.isoformat(),
+             r.model_dump_json(), d.model_dump_json())
+            for r, d in zip(requests, decisions, strict=True)
+        ]
+        if rows:
+            await asyncio.to_thread(self._insert, rows)
 
     def latest(self, limit: int = 200) -> list[tuple[ModerationRequest, Decision]]:
-        return list(reversed(self._items))[:limit]
+        with self._lock:
+            rows = self._db.execute("SELECT request, decision FROM decisions ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
+        return [(ModerationRequest.model_validate_json(r), Decision.model_validate_json(d)) for r, d in rows]
+
+    def count(self) -> int:
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM decisions").fetchone()[0]
+
+    def clear(self) -> int:
+        """Deletes every stored decision; returns how many."""
+        with self._lock:
+            deleted = self._db.execute("DELETE FROM decisions").rowcount
+            self._db.commit()
+        return deleted
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
 
 
 class FanOutSink:

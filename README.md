@@ -24,18 +24,21 @@ See [docs/architecture.md](docs/architecture.md) for the system diagram and each
 | [llm/](llm/) | Member A | LLM tier (its own uv project): vLLM serving, policy prompts, context conditions (RQ3); plugs into routing via [llm_tier.py](src/modcascade/routing/llm_tier.py) |
 | [data/](data/) | Member A | Preprocessing, the grouped stratified split and its frozen manifest |
 | [demo/](demo/) | joint | Moderator-view prototype (lowest priority) |
-| [docs/](docs/) | joint | Architecture |
+| [docs/](docs/) | joint | [Usage](docs/usage.md) and [architecture](docs/architecture.md) |
 | [config/](config/) | — | Service config example |
 | [tests/](tests/) | — | `pytest`: routing, service, preprocessing |
 | `models/`, `results/`, `checkpoints/` | — | Gitignored model folders and outputs |
 
+## Quickstart
+
 ```bash
-uv sync --extra ml --extra serve --extra eval   # or: pip install -e ".[ml,serve,eval]"
-pytest
-python -m modcascade.data.ccc                   # data/processed/ccc/*.jsonl from the frozen split
+uv sync --extra ml --extra serve --extra eval
+uv run modcascade setup      # data, the toxic-bert fast tier, config/moderation.toml
+uv run modcascade serve      # then open http://localhost:8000/ui and click "Load demo comments"
 ```
 
-Commands run as modules of the `modcascade` package, e.g. `python -m modcascade.classifier.train`.
+**[docs/usage.md](docs/usage.md)** covers everything you can run: the service and UI, the research workflow,
+tests and troubleshooting.
 
 ## System
 
@@ -48,9 +51,8 @@ Comment platform ──HTTP──▶ modcascade.service ──▶ modcascade.rou
                                                  ◀── Decision: allow | remove | review, reason key, explanation
 ```
 
-Serve with `MODERATION_CONFIG=config/moderation.toml uvicorn modcascade.service.app:app` (see
-[config/moderation.example.toml](config/moderation.example.toml)). The moderator UI is at `/ui`: it shows each
-comment's path through the cascade ([docs/architecture.md](docs/architecture.md#moderator-ui)).
+The moderator UI at `/ui` shows each comment's path through the cascade
+([docs/architecture.md](docs/architecture.md#moderator-ui)).
 
 ## Shared formats (the parallel-work contract)
 

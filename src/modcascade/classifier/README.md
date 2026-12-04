@@ -11,15 +11,7 @@ routing in RQ2.
 
 ## Workflow
 
-```bash
-uv sync --extra ml --extra serve --extra eval     # or: pip install -e ".[ml,serve,eval]"
-python -m modcascade.data.ccc
-python -m modcascade.classifier.train --task toxicity --dataset ccc --out models/toxicity
-python -m modcascade.classifier.train --task context_sensitivity --dataset ccc --out models/context_sensitivity
-python -m modcascade.classifier.predict --model models/toxicity --context-model models/context_sensitivity --dataset ccc
-python -m modcascade.classifier.benchmark --model models/toxicity --dataset ccc
-python -m modcascade.routing.sweep --dataset ccc
-```
+The commands are in [docs/usage.md](../../../docs/usage.md#4-research-workflow).
 
 `train` fits the temperature on validation at the end. Run `calibrate` again only to recalibrate on other data.
 

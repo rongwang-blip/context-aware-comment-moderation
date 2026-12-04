@@ -1,6 +1,8 @@
 """Stream comments from a dataset split through a running moderation service, e.g. to fill the moderator UI for a demo.
 
-    python -m modcascade.service.replay --url http://localhost:8000 --split validation --n 100
+    modcascade replay --n 100       # or: python -m modcascade.service.replay --url http://localhost:8000 --n 100
+
+The UI's "Load demo comments" button does the same inside the service (service.demo_replay = true).
 
 Sends each comment with its parent, a few at a time. Gold labels are never sent: the service sees what a live site
 would.
@@ -17,6 +19,27 @@ from collections import Counter
 import httpx
 
 from modcascade.common import schema
+from modcascade.common.contract import ModerationRequest
+
+
+def demo_examples(dataset: str = "ccc", split: str = "validation", n: int = 100, seed: int | None = None) -> list[dict]:
+    """`n` comments from a processed split, shuffled. Raises FileNotFoundError if the split hasn't been prepared."""
+    path = schema.processed_path(dataset, split)
+    if not path.is_file():
+        raise FileNotFoundError(f"{path} is missing: run `modcascade setup` (or python -m modcascade.data.ccc)")
+    examples = list(schema.iter_examples(dataset, split))
+    random.Random(seed).shuffle(examples)
+    return examples[:n]
+
+
+def to_request(example: dict) -> ModerationRequest:
+    """What a live site would send: the comment and its context, never the gold labels."""
+    return ModerationRequest(
+        comment_id=str(example["id"]),
+        text=example["text"],
+        parent_text=example.get("parent_text"),
+        prior_comments=example.get("prior_comments") or [],
+    )
 
 
 async def replay(url: str, api_key: str | None, examples: list[dict], batch: int, delay: float) -> Counter:
@@ -24,11 +47,7 @@ async def replay(url: str, api_key: str | None, examples: list[dict], batch: int
     actions: Counter = Counter()
     async with httpx.AsyncClient(base_url=url, headers=headers, timeout=60) as client:
         for start in range(0, len(examples), batch):
-            items = [
-                {"comment_id": f"{e['id']}", "text": e["text"], "parent_text": e.get("parent_text"),
-                 "prior_comments": e.get("prior_comments") or []}
-                for e in examples[start : start + batch]
-            ]
+            items = [to_request(e).model_dump(mode="json") for e in examples[start : start + batch]]
             response = await client.post("/v1/moderate/batch", json={"items": items})
             response.raise_for_status()
             actions.update(d["action"] for d in response.json()["decisions"])
@@ -48,9 +67,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
-    examples = list(schema.iter_examples(args.dataset, args.split))
-    random.Random(args.seed).shuffle(examples)
-    actions = asyncio.run(replay(args.url, args.api_key, examples[: args.n], args.batch, args.delay))
+    examples = demo_examples(args.dataset, args.split, args.n, args.seed)
+    actions = asyncio.run(replay(args.url, args.api_key, examples, args.batch, args.delay))
     print(dict(actions))
 
 

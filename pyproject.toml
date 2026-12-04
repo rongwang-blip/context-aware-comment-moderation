@@ -11,6 +11,9 @@ dependencies = [
     "pydantic>=2.7",
 ]
 
+[project.scripts]
+modcascade = "modcascade.cli:main"
+
 [project.optional-dependencies]
 # Fast tier: training, calibration and inference
 ml = [

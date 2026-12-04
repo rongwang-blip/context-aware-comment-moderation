@@ -15,14 +15,16 @@ import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from importlib.resources import files
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
 
 from modcascade.common.contract import BatchRequest, BatchResponse, Decision, ModerationRequest
 from modcascade.common.settings import Settings, load_settings
-from modcascade.routing.audit import FanOutSink, JsonlDecisionSink, RecentDecisions
+from modcascade.routing.audit import DecisionStore, FanOutSink, JsonlDecisionSink
 from modcascade.routing.llm_tier import LLMTier, load_llm_tier
 from modcascade.routing.pipeline import ModerationPipeline
 
@@ -37,7 +39,18 @@ class Runtime:
     api_key: str | None = None
     llm: LLMTier | None = None
     scorer: object | None = None  # a BatchingFastScorer, stopped at shutdown
-    recent: RecentDecisions | None = None  # what the moderator UI shows
+    store: DecisionStore | None = None  # what the moderator UI shows
+    demo_replay: bool = False  # whether the UI may stream dataset comments through the cascade
+    demo_task: asyncio.Task | None = None
+
+
+class DemoReplay(BaseModel):
+    n: int = Field(default=50, ge=1, le=500)
+    split: Literal["train", "validation", "test"] = "validation"
+
+# How the demo replay feeds the cascade: a few comments at a time, so the UI fills visibly
+DEMO_BATCH = 4
+DEMO_DELAY_S = 0.15
 
 
 async def _build_runtime(settings: Settings) -> Runtime:
@@ -51,15 +64,28 @@ async def _build_runtime(settings: Settings) -> Runtime:
     scorer = BatchingFastScorer(tier, settings.service.max_batch_size, settings.service.max_wait_ms)
     scorer.batcher.start()
     llm = load_llm_tier(settings)
-    recent = RecentDecisions(settings.service.recent_decisions) if settings.service.recent_decisions else None
-    sinks = [s for s in (recent, settings.service.decision_log and JsonlDecisionSink(settings.service.decision_log)) if s]
-    sink = FanOutSink(*sinks) if sinks else None
+    service = settings.service
+    store = DecisionStore(service.store or ":memory:", service.store_max_rows if service.store else 1000)
+    sink = FanOutSink(store, *([JsonlDecisionSink(service.decision_log)] if service.decision_log else []))
     api_key = os.environ.get(settings.service.api_key_env) or None
     if api_key is None:
         logger.warning("%s is unset: the API accepts unauthenticated requests", settings.service.api_key_env)
     pipeline = ModerationPipeline.from_settings(settings, scorer, llm, sink)
     logger.info("Ready: %s", pipeline.versions)
-    return Runtime(pipeline=pipeline, settings=settings, api_key=api_key, llm=llm, scorer=scorer, recent=recent)
+    return Runtime(
+        pipeline=pipeline, settings=settings, api_key=api_key, llm=llm, scorer=scorer, store=store,
+        demo_replay=service.demo_replay,
+    )
+
+
+async def _stream_demo(rt: Runtime, requests: list[ModerationRequest]) -> None:
+    """Moderates dataset comments a few at a time, as if they were being posted, for the UI's demo button."""
+    for start in range(0, len(requests), DEMO_BATCH):
+        try:
+            await rt.pipeline.moderate(requests[start : start + DEMO_BATCH])
+        except Exception:  # noqa: BLE001: a failed batch is logged and the demo goes on
+            logger.exception("Demo replay batch failed")
+        await asyncio.sleep(DEMO_DELAY_S)
 
 
 def create_app(runtime: Runtime | None = None) -> FastAPI:
@@ -72,10 +98,15 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             yield
         finally:
             built: Runtime = app.state.runtime
+            if built.demo_task is not None:
+                built.demo_task.cancel()
+                await asyncio.gather(built.demo_task, return_exceptions=True)
             if built.scorer is not None:
                 await built.scorer.batcher.stop()
             if built.llm is not None:
                 await built.llm.aclose()
+            if built.store is not None and runtime is None:
+                built.store.close()
 
     app = FastAPI(title="Comment moderation", version="0.1.0", lifespan=lifespan)
 
@@ -123,13 +154,40 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             "routing": {"policy": pipeline.policy.name, "context_weight": getattr(pipeline.policy, "weight", 0.0)},
             "human": pipeline.human.model_dump(),
             "llm_enabled": pipeline.llm is not None,
+            "store": {"persistent": bool(rt.settings and rt.settings.service.store), "count": rt.store.count() if rt.store else 0},
+            "demo": {"enabled": rt.demo_replay, "running": bool(rt.demo_task and not rt.demo_task.done())},
         }
 
     @app.get("/v1/recent")
     async def recent(limit: int = Query(200, ge=1, le=1000), rt: Runtime = Depends(authorize)) -> dict:
-        """Recent decisions with the comments they were about, newest first (in memory, not the audit log)."""
-        items = rt.recent.latest(limit) if rt.recent else []
-        return {"items": [{"request": r.model_dump(mode="json"), "decision": d.model_dump(mode="json")} for r, d in items]}
+        """Stored decisions with the comments they were about, newest first."""
+        items = await asyncio.to_thread(rt.store.latest, limit) if rt.store else []
+        return {
+            "total": rt.store.count() if rt.store else 0,
+            "demo_running": bool(rt.demo_task and not rt.demo_task.done()),
+            "items": [{"request": r.model_dump(mode="json"), "decision": d.model_dump(mode="json")} for r, d in items],
+        }
+
+    @app.delete("/v1/recent")
+    async def wipe(rt: Runtime = Depends(authorize)) -> dict:
+        """Deletes every stored decision (the UI's "Clear all"). The JSONL audit log, if any, is kept."""
+        return {"deleted": await asyncio.to_thread(rt.store.clear) if rt.store else 0}
+
+    @app.post("/v1/demo/replay", status_code=status.HTTP_202_ACCEPTED)
+    async def demo_replay(body: DemoReplay, rt: Runtime = Depends(authorize)) -> dict:
+        """Streams `n` dataset comments through the cascade in the background (the UI's "Load demo comments")."""
+        from modcascade.service.replay import demo_examples, to_request
+
+        if not rt.demo_replay:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Demo replay is off: set service.demo_replay = true")
+        if rt.demo_task and not rt.demo_task.done():
+            raise HTTPException(status.HTTP_409_CONFLICT, "A demo replay is already running")
+        try:
+            examples = await asyncio.to_thread(demo_examples, "ccc", body.split, body.n)
+        except FileNotFoundError as error:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
+        rt.demo_task = asyncio.create_task(_stream_demo(rt, [to_request(e) for e in examples]))
+        return {"queued": len(examples)}
 
     @app.get("/ui", response_class=HTMLResponse, include_in_schema=False)
     async def ui() -> HTMLResponse:

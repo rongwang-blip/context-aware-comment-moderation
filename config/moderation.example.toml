@@ -7,6 +7,9 @@ max_batch_size = 32        # comments per GPU call
 max_wait_ms = 5            # how long the batcher waits to fill a batch
 api_key_env = "MODERATION_API_KEY"   # clients send "Authorization: Bearer <key>"; unset means no auth (dev only)
 decision_log = "../results/decisions.jsonl"
+store = "../results/moderation.db"   # SQLite: decisions with their comments, for the moderator UI (unset: in memory)
+store_max_rows = 10000
+demo_replay = false                  # true enables the UI's "Load demo comments" (local use only)
 
 # One entry per policy. `reason` is the community reason key used for removals and reports
 # (e.g. spam, harassment, hate, violence, sexual, off_topic, other).

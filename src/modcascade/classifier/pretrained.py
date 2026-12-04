@@ -61,23 +61,30 @@ def main() -> None:
     parser.add_argument("--split", default="validation", choices=schema.SPLITS, help="calibrate on this split")
     parser.add_argument("--device", default="auto")
     args = parser.parse_args()
+    card = import_model(args.model, args.out, args.label, args.task, args.max_length, args.dataset, args.split, args.device)
+    print(json.dumps({"out": str(args.out), "output": card.output, "label": args.label,
+                      "temperature": card.temperature, **card.metrics}, indent=2))
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
-    model = AutoModelForSequenceClassification.from_pretrained(args.model, dtype=torch.float32)
-    output, index, labels = head_spec(model.config, args.label)
-    args.out.mkdir(parents=True, exist_ok=True)
-    model.save_pretrained(args.out)
-    tokenizer.save_pretrained(args.out)
-    save_card(args.out, ModelCard(
-        task=args.task, kind="classification", inputs="comment", base_model=args.model, max_length=args.max_length,
+
+def import_model(
+    model_id: str, out: Path, label: str = "toxic", task: str = "toxicity", max_length: int = 256,
+    dataset: str = "ccc", split: str = "validation", device: str = "auto",
+) -> ModelCard:
+    """Saves a Hub classifier as a model folder, calibrated on `split`."""
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    model = AutoModelForSequenceClassification.from_pretrained(model_id, dtype=torch.float32)
+    output, index, labels = head_spec(model.config, label)
+    out.mkdir(parents=True, exist_ok=True)
+    model.save_pretrained(out)
+    tokenizer.save_pretrained(out)
+    save_card(out, ModelCard(
+        task=task, kind="classification", inputs="comment", base_model=model_id, max_length=max_length,
         output=output, positive_index=index, labels=labels, dataset="pretrained (not fine-tuned)",
     ))
-
-    scorer = Scorer(args.out, args.device)
-    scorer.card.metrics = evaluate(scorer, args.dataset, args.split)
-    save_card(args.out, scorer.card)
-    print(json.dumps({"out": str(args.out), "output": output, "label": args.label,
-                      "temperature": scorer.card.temperature, **scorer.card.metrics}, indent=2))
+    scorer = Scorer(out, device)
+    scorer.card.metrics = evaluate(scorer, dataset, split)
+    save_card(out, scorer.card)
+    return scorer.card
 
 
 if __name__ == "__main__":

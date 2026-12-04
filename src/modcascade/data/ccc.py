@@ -102,22 +102,18 @@ def check(splits: dict[str, list[dict]]) -> None:
             raise SystemExit(f"{name}: {got[0]} comments, {got[1]} toxic; the frozen split has {n} and {toxic}")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--raw", type=Path, default=RAW)
-    parser.add_argument("--manifest", type=Path, default=MANIFEST)
-    args = parser.parse_args()
-
-    path = download(args.raw)
+def prepare(raw: Path = RAW, manifest: Path = MANIFEST) -> dict:
+    """Downloads CCC if needed and writes the processed splits; returns their stats."""
+    path = download(raw)
     with open(path, encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
-    splits = build(rows, read_manifest(args.manifest))
+    splits = build(rows, read_manifest(manifest))
     check(splits)
 
     stats = {
         "source": URL,
         "raw_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "manifest_sha256": hashlib.sha256(args.manifest.read_bytes()).hexdigest(),
+        "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
         "splits": {},
     }
     for name, items in splits.items():
@@ -128,7 +124,15 @@ def main() -> None:
             "context_flip": sum(e["context_flip"] for e in items),
         }
     (schema.PROCESSED_DIR / "ccc" / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
-    print(json.dumps(stats["splits"], indent=2))
+    return stats
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--raw", type=Path, default=RAW)
+    parser.add_argument("--manifest", type=Path, default=MANIFEST)
+    args = parser.parse_args()
+    print(json.dumps(prepare(args.raw, args.manifest)["splits"], indent=2))
 
 
 if __name__ == "__main__":

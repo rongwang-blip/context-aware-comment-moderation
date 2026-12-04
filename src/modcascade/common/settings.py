@@ -73,8 +73,11 @@ class ServiceSettings(BaseModel):
     api_key_env: str = "MODERATION_API_KEY"
     # Append every decision as JSON lines here, for audit and offline evaluation
     decision_log: Path | None = None
-    # How many recent decisions (with their comments) the moderator UI can show; 0 turns it off. In memory only.
-    recent_decisions: int = Field(default=1000, ge=0)
+    # SQLite file holding decisions with their comments, for the moderator UI; None keeps the last few in memory
+    store: Path | None = None
+    store_max_rows: int = Field(default=10_000, ge=1)
+    # Let the UI stream dataset comments through the cascade ("Load demo comments"). For local use, not production.
+    demo_replay: bool = False
 
 
 class Settings(BaseModel):
@@ -112,4 +115,5 @@ def load_settings(path: str | Path | None = None) -> Settings:
         task.llm_policy = _resolve(task.llm_policy, base)
     settings.routing.context_model = _resolve(settings.routing.context_model, base)
     settings.service.decision_log = _resolve(settings.service.decision_log, base)
+    settings.service.store = _resolve(settings.service.store, base)
     return settings

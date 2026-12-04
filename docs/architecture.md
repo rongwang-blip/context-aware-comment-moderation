@@ -142,7 +142,9 @@ class Decision(BaseModel):
 | POST | `/v1/moderate` | `ModerationRequest` → `Decision` |
 | POST | `/v1/moderate/batch` | `{"items": [ModerationRequest, ...]}` (up to 256) → `{"decisions": [...]}` |
 | GET | `/v1/info` | model versions, tasks with their reason keys and thresholds, routing policy, human-tier settings |
-| GET | `/v1/recent?limit=200` | recent decisions with their comments, newest first (in memory, for the UI) |
+| GET | `/v1/recent?limit=200` | stored decisions with their comments, newest first, and the total (for the UI) |
+| DELETE | `/v1/recent` | deletes every stored decision (the UI's "Clear all"); the audit log is kept |
+| POST | `/v1/demo/replay` | `{"n": 50, "split": "validation"}`: streams dataset comments through the cascade in the background (only with `service.demo_replay = true`) |
 | GET | `/ui` | the moderator UI |
 | GET | `/healthz`, `/readyz` | liveness and readiness |
 
@@ -159,11 +161,10 @@ MODERATION_CONFIG=config/moderation.toml uvicorn modcascade.service.app:app --wo
 `/ui` shows recent decisions and, for each comment, the path it took through the cascade: the fast tier's scores
 against their thresholds, the router's escalation arithmetic, the LLM's verdict and reasoning, and which tier decided.
 It's one static page ([service/ui.html](../src/modcascade/service/ui.html)) that reads `/v1/recent` with the API key the
-moderator enters; comment text is only ever rendered as text. To fill it for a demo:
-
-```bash
-python -m modcascade.service.replay --url http://localhost:8000 --split validation --n 100
-```
+moderator enters, if one is needed. Comment text is only ever rendered as text, never as HTML. Decisions and their
+comments are kept in SQLite (`service.store`, [routing/audit.py](../src/modcascade/routing/audit.py)) and survive
+restarts. **Load demo comments** streams validation comments through the cascade and **Clear all** empties the store;
+the JSONL audit log is separate and append-only. How to run it: [usage.md](usage.md).
 
 ![Moderator UI](images/moderator-ui.png)
 
