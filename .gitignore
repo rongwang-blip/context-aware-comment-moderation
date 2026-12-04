@@ -236,3 +236,13 @@ checkpoints/
 # Local credentials
 .env
 .env.local
+
+# Dataset files
+/data/raw/
+/data/processed/
+/data/splits/*.csv
+
+# Preserve reproducible split manifest
+!/data/splits/split_manifest.csv
+
+
