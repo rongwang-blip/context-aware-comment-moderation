@@ -3,6 +3,7 @@
     MODERATION_CONFIG=config/moderation.toml uvicorn modcascade.service.app:app --workers 1
 
 One worker per GPU: each worker loads its own copy of the models, and the batcher already keeps the GPU busy.
+The moderator UI is at /ui: it shows recent decisions and the path each comment took through the cascade.
 """
 
 from __future__ import annotations
@@ -13,13 +14,15 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from importlib.resources import files
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from modcascade.common.contract import BatchRequest, BatchResponse, Decision, ModerationRequest
 from modcascade.common.settings import Settings, load_settings
-from modcascade.routing.audit import JsonlDecisionSink
+from modcascade.routing.audit import FanOutSink, JsonlDecisionSink, RecentDecisions
 from modcascade.routing.llm_tier import LLMTier, load_llm_tier
 from modcascade.routing.pipeline import ModerationPipeline
 
@@ -34,6 +37,7 @@ class Runtime:
     api_key: str | None = None
     llm: LLMTier | None = None
     scorer: object | None = None  # a BatchingFastScorer, stopped at shutdown
+    recent: RecentDecisions | None = None  # what the moderator UI shows
 
 
 async def _build_runtime(settings: Settings) -> Runtime:
@@ -47,13 +51,15 @@ async def _build_runtime(settings: Settings) -> Runtime:
     scorer = BatchingFastScorer(tier, settings.service.max_batch_size, settings.service.max_wait_ms)
     scorer.batcher.start()
     llm = load_llm_tier(settings)
-    sink = JsonlDecisionSink(settings.service.decision_log) if settings.service.decision_log else None
+    recent = RecentDecisions(settings.service.recent_decisions) if settings.service.recent_decisions else None
+    sinks = [s for s in (recent, settings.service.decision_log and JsonlDecisionSink(settings.service.decision_log)) if s]
+    sink = FanOutSink(*sinks) if sinks else None
     api_key = os.environ.get(settings.service.api_key_env) or None
     if api_key is None:
         logger.warning("%s is unset: the API accepts unauthenticated requests", settings.service.api_key_env)
     pipeline = ModerationPipeline.from_settings(settings, scorer, llm, sink)
     logger.info("Ready: %s", pipeline.versions)
-    return Runtime(pipeline=pipeline, settings=settings, api_key=api_key, llm=llm, scorer=scorer)
+    return Runtime(pipeline=pipeline, settings=settings, api_key=api_key, llm=llm, scorer=scorer, recent=recent)
 
 
 def create_app(runtime: Runtime | None = None) -> FastAPI:
@@ -105,9 +111,30 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         pipeline = rt.pipeline
         return {
             "versions": pipeline.versions,
-            "tasks": [{"name": t.name, "reason": t.reason} for t in pipeline.tasks],
+            "tasks": [
+                {
+                    "name": t.name,
+                    "reason": t.reason,
+                    "decision_threshold": t.decision_threshold,
+                    "escalation_threshold": t.escalation_threshold,
+                }
+                for t in pipeline.tasks
+            ],
+            "routing": {"policy": pipeline.policy.name, "context_weight": getattr(pipeline.policy, "weight", 0.0)},
+            "human": pipeline.human.model_dump(),
             "llm_enabled": pipeline.llm is not None,
         }
+
+    @app.get("/v1/recent")
+    async def recent(limit: int = Query(200, ge=1, le=1000), rt: Runtime = Depends(authorize)) -> dict:
+        """Recent decisions with the comments they were about, newest first (in memory, not the audit log)."""
+        items = rt.recent.latest(limit) if rt.recent else []
+        return {"items": [{"request": r.model_dump(mode="json"), "decision": d.model_dump(mode="json")} for r, d in items]}
+
+    @app.get("/ui", response_class=HTMLResponse, include_in_schema=False)
+    async def ui() -> HTMLResponse:
+        """The moderator UI. A static page: it fetches data with the API key the moderator enters."""
+        return HTMLResponse(files("modcascade.service").joinpath("ui.html").read_text(encoding="utf-8"))
 
     @app.post("/v1/moderate", response_model=Decision)
     async def moderate(body: ModerationRequest, rt: Runtime = Depends(authorize)) -> Decision:

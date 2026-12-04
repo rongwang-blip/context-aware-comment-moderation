@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from modcascade.routing.audit import RecentDecisions
 from modcascade.service.app import Runtime, create_app
 from modcascade.service.batching import BatchingFastScorer, MicroBatcher
 from tests.conftest import FakeFast, make_pipeline
@@ -60,8 +61,9 @@ def _req(text, comment_id="1"):
 
 
 def _client(api_key=None, pipeline=None):
-    app = create_app(Runtime(pipeline=pipeline or make_pipeline(FakeFast(FAST)), api_key=api_key))
-    return app
+    recent = RecentDecisions(capacity=3)
+    pipeline = pipeline or make_pipeline(FakeFast(FAST), sink=recent)
+    return create_app(Runtime(pipeline=pipeline, api_key=api_key, recent=recent))
 
 
 def test_service_endpoints():
@@ -84,7 +86,32 @@ def test_service_endpoints():
 
         assert client.post("/v1/moderate", json={"comment_id": "1"}, headers=auth).status_code == 422
         assert client.post("/v1/moderate/batch", json={"items": []}, headers=auth).status_code == 422
-        assert client.get("/v1/info", headers=auth).json()["tasks"] == [{"name": "toxicity", "reason": "harassment"}]
+        info = client.get("/v1/info", headers=auth).json()
+        assert info["tasks"] == [
+            {"name": "toxicity", "reason": "harassment", "decision_threshold": 0.5, "escalation_threshold": 0.2}
+        ]
+        assert info["routing"] == {"policy": "confidence_only", "context_weight": 0.0}
+        assert info["human"]["uncertainty_threshold"] == 0.2
+
+
+def test_recent_decisions_and_ui():
+    from fastapi.testclient import TestClient
+
+    with TestClient(_client(api_key="k")) as client:
+        auth = {"Authorization": "Bearer k"}
+        assert client.get("/v1/recent").status_code == 401
+        assert client.get("/v1/recent", headers=auth).json() == {"items": []}
+
+        texts = list(FAST)  # 4 comments into a store that keeps 3
+        client.post("/v1/moderate/batch", json={"items": [{"comment_id": str(i), "text": t} for i, t in enumerate(texts)]}, headers=auth)
+        items = client.get("/v1/recent", headers=auth).json()["items"]
+        assert [i["request"]["text"] for i in items] == texts[:0:-1]  # newest first, oldest dropped
+        assert items[0]["decision"]["comment_id"] == "3"
+        assert client.get("/v1/recent?limit=1", headers=auth).json()["items"][0]["request"]["comment_id"] == "3"
+
+        page = client.get("/ui")  # the page itself holds no data, so it needs no key
+        assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+        assert "innerHTML" not in page.text  # comment text is only ever set as text
 
 
 def test_service_answers_503_when_the_fast_tier_fails():

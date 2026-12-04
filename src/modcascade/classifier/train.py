@@ -31,7 +31,7 @@ from transformers import (
 )
 
 from modcascade.classifier.artifacts import ModelCard, save_card
-from modcascade.classifier.calibration import expected_calibration_error, fit_temperature, softmax_positive
+from modcascade.classifier.calibration import expected_calibration_error, fit_temperature, probability, violation_margin
 from modcascade.classifier.model import model_inputs
 from modcascade.common import schema
 
@@ -79,13 +79,24 @@ def encode(tokenizer, card: ModelCard, task: TaskDef, examples: list[dict]) -> E
 
 class WeightedTrainer(Trainer):
     """Cross-entropy with a weight on the positive class, for rare violations. Calibration afterwards undoes the
-    overconfidence this causes only partly, so keep the weight modest."""
+    overconfidence this causes only partly, so keep the weight modest.
 
-    def __init__(self, *args, positive_weight: float = 1.0, **kwargs):
+    For a multi-label sigmoid head kept from a pretrained model (e.g. toxic-bert), trains only the violation label's
+    logit with binary cross-entropy, so the other labels' heads are left as they were."""
+
+    def __init__(self, *args, positive_weight: float = 1.0, sigmoid_index: int | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.positive_weight = positive_weight
+        self.sigmoid_index = sigmoid_index
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        if self.sigmoid_index is not None:
+            labels = inputs.pop("labels")
+            outputs = model(**inputs)
+            logit = outputs.logits[:, self.sigmoid_index].float()
+            weight = torch.tensor(self.positive_weight, device=logit.device)
+            loss = torch.nn.functional.binary_cross_entropy_with_logits(logit, labels.float(), pos_weight=weight)
+            return (loss, outputs) if return_outputs else loss
         if self.positive_weight == 1.0 or model.config.num_labels != 2:
             return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
         labels = inputs.pop("labels")
@@ -110,14 +121,14 @@ def classification_metrics(p: np.ndarray, labels: np.ndarray) -> dict[str, float
     return metrics
 
 
-def compute_metrics_for(kind: str):
+def compute_metrics_for(card: ModelCard):
     def compute(eval_pred) -> dict[str, float]:
         logits, labels = eval_pred
-        if kind == "regression":
+        if card.kind == "regression":
             pred = np.clip(logits.reshape(-1), 0, 1)
             corr = np.corrcoef(pred, labels)[0, 1] if np.std(pred) > 0 else 0.0
             return {"mse": float(np.mean((pred - labels) ** 2)), "pearson": float(corr)}
-        return classification_metrics(softmax_positive(logits), labels)
+        return classification_metrics(probability(violation_margin(logits, card.output, card.positive_index)), labels)
 
     return compute
 
@@ -127,6 +138,9 @@ def main() -> None:
     parser.add_argument("--task", choices=sorted(TASKS), required=True)
     parser.add_argument("--dataset", default="ccc", choices=schema.DATASETS)
     parser.add_argument("--base-model", default="microsoft/deberta-v3-base")
+    parser.add_argument("--keep-head", metavar="LABEL",
+                        help="fine-tune a pretrained classifier's own head on this label, e.g. --base-model "
+                             "unitary/toxic-bert --keep-head toxic, instead of a new 2-way head")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--epochs", type=float, default=3)
     parser.add_argument("--lr", type=float, default=2e-5)
@@ -152,13 +166,21 @@ def main() -> None:
         max_length=args.max_length, dataset=args.dataset,
     )
     tokenizer = AutoTokenizer.from_pretrained(args.base_model)
-    model = AutoModelForSequenceClassification.from_pretrained(
-        args.base_model,
-        num_labels=1 if task.kind == "regression" else 2,
-        problem_type="regression" if task.kind == "regression" else "single_label_classification",
-        # transformers 5 otherwise keeps the checkpoint's dtype (fp16 for deberta-v3), and fp16 weights diverge
-        dtype=torch.float32,
-    )
+    # dtype: transformers 5 otherwise keeps the checkpoint's dtype (fp16 for deberta-v3), and fp16 weights diverge
+    if args.keep_head:
+        if task.kind != "classification":
+            raise SystemExit("--keep-head is for classification tasks")
+        from modcascade.classifier.pretrained import head_spec
+
+        model = AutoModelForSequenceClassification.from_pretrained(args.base_model, dtype=torch.float32)
+        card.output, card.positive_index, card.labels = head_spec(model.config, args.keep_head)
+    else:
+        model = AutoModelForSequenceClassification.from_pretrained(
+            args.base_model,
+            num_labels=1 if task.kind == "regression" else 2,
+            problem_type="regression" if task.kind == "regression" else "single_label_classification",
+            dtype=torch.float32,
+        )
     bf16 = args.precision == "bf16" and torch.cuda.is_available() and torch.cuda.is_bf16_supported()
     selection = "mse" if task.kind == "regression" else "average_precision"
     training_args = TrainingArguments(
@@ -188,8 +210,9 @@ def main() -> None:
         eval_dataset=encode(tokenizer, card, task, dev),
         processing_class=tokenizer,
         data_collator=DataCollatorWithPadding(tokenizer),
-        compute_metrics=compute_metrics_for(task.kind),
+        compute_metrics=compute_metrics_for(card),
         positive_weight=args.positive_weight,
+        sigmoid_index=card.positive_index if card.output == "sigmoid" else None,
     )
     trainer.train()
 
@@ -197,12 +220,13 @@ def main() -> None:
     prediction = trainer.predict(encode(tokenizer, card, task, dev))
     labels = np.asarray(prediction.label_ids)
     if task.kind == "classification":
-        before = expected_calibration_error(softmax_positive(prediction.predictions), labels)
-        card.temperature = fit_temperature(prediction.predictions, labels)
-        card.metrics = classification_metrics(softmax_positive(prediction.predictions, card.temperature), labels)
+        margin = violation_margin(prediction.predictions, card.output, card.positive_index)
+        before = expected_calibration_error(probability(margin), labels)
+        card.temperature = fit_temperature(margin, labels)
+        card.metrics = classification_metrics(probability(margin, card.temperature), labels)
         card.metrics["ece_uncalibrated"] = before
     else:
-        card.metrics = compute_metrics_for("regression")((prediction.predictions, labels))
+        card.metrics = compute_metrics_for(card)((prediction.predictions, labels))
     card.metrics = {f"dev_{k}": round(v, 4) for k, v in card.metrics.items()}
 
     args.out.mkdir(parents=True, exist_ok=True)

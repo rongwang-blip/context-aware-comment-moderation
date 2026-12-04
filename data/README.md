@@ -23,6 +23,12 @@ split. The classifier, routing and LLM code read its JSONL ([schema.py](../src/m
 
 Rationale for these choices: the decision log (D04–D11).
 
+## Overlap with Civil Comments
+CCC was sampled from Civil Comments: `python -m modcascade.data.overlap` finds all 9,750 CCC comments and their parents
+in Civil Comments' **training** split, with matching labels (99.2–99.6%). Any model trained on Civil Comments has seen
+CCC's test set; extra training data from Civil Comments must exclude CCC's comments and parents. Results:
+`results/data/ccc_civil_comments_overlap.json`. Needs the parquet files in `raw/civil_comments/`.
+
 ## Other datasets
 YNACC isn't available. Any second dataset (e.g. One Million Posts for off-topic) is optional and reported
 separately (decision log D01.1).

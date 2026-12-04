@@ -111,7 +111,7 @@ class ModerationPipeline:
         decisions = list(
             await asyncio.gather(*(self._decide(r, by_index.get(i), start) for i, r in enumerate(requests)))
         )
-        await self.sink.record(decisions)
+        await self.sink.record(requests, decisions)
         return decisions
 
     async def moderate_one(self, request: ModerationRequest) -> Decision:

@@ -6,7 +6,13 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from modcascade.classifier.calibration import expected_calibration_error, fit_temperature, softmax_positive
+from modcascade.classifier.calibration import (
+    expected_calibration_error,
+    fit_temperature,
+    probability,
+    softmax_positive,
+    violation_margin,
+)
 from modcascade.common.settings import Settings, load_settings
 from modcascade.common.text import normalize
 from modcascade.data.ccc import build, to_example
@@ -75,6 +81,16 @@ def test_temperature_scaling_fixes_overconfidence():
     assert after < before / 2
 
 
+def test_violation_margin_for_softmax_and_sigmoid_heads():
+    two_way = np.array([[0.5, 2.0], [3.0, -1.0]])
+    np.testing.assert_allclose(violation_margin(two_way), [1.5, -4.0])
+    e = np.exp(two_way / 2)
+    np.testing.assert_allclose(probability(violation_margin(two_way), 2), e[:, 1] / e.sum(axis=1))
+    multi_label = np.array([[2.0, -9.0, 0.3], [-1.0, 5.0, 0.0]])  # e.g. toxic, insult, threat
+    np.testing.assert_allclose(violation_margin(multi_label, "sigmoid", 0), [2.0, -1.0])
+    np.testing.assert_allclose(probability(np.array([0.0, 800.0, -800.0])), [0.5, 1.0, 0.0])
+
+
 def test_metrics():
     assert macro_f1(np.array([0, 1, 1, 0]), np.array([0, 1, 1, 0])) == 1.0
     assert macro_f1(np.array([0, 0]), np.array([0, 0])) == 1.0
@@ -84,7 +100,7 @@ def test_metrics():
 
 def test_example_config_loads_and_resolves_paths():
     settings = load_settings(REPO / "config" / "moderation.example.toml")
-    assert settings.tasks[0].model == REPO / "models" / "toxicity"
+    assert settings.tasks[0].model == REPO / "models" / "toxic-bert"
     assert settings.routing.context_model == REPO / "models" / "context_sensitivity"
 
 

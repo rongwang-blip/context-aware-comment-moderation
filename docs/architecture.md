@@ -70,8 +70,10 @@ class FastScores:
     context_sensitivity: float | None    # None when there's no parent or no estimator
 ```
 
-Each model is a folder from `modcascade.classifier.train`, with `moderation_card.json` (task, input format,
-temperature, dev metrics). `Scorer` in [model.py](../src/modcascade/classifier/model.py) loads one folder and is also
+Each model is a folder from `modcascade.classifier.train` or `modcascade.classifier.pretrained` (a Hub model such as
+`unitary/toxic-bert`, used as is), with `moderation_card.json` (task, input format, output head, temperature, metrics).
+Two-way softmax heads and multi-label sigmoid heads both reduce to a violation log-odds that temperature scaling
+calibrates ([calibration.py](../src/modcascade/classifier/calibration.py)). `Scorer` in [model.py](../src/modcascade/classifier/model.py) loads one folder and is also
 used by prediction, calibration and the benchmark.
 
 ### Router — [routing/policies.py](../src/modcascade/routing/policies.py), [routing/router.py](../src/modcascade/routing/router.py)
@@ -139,7 +141,9 @@ class Decision(BaseModel):
 |---|---|---|
 | POST | `/v1/moderate` | `ModerationRequest` → `Decision` |
 | POST | `/v1/moderate/batch` | `{"items": [ModerationRequest, ...]}` (up to 256) → `{"decisions": [...]}` |
-| GET | `/v1/info` | model versions, tasks and their reason keys |
+| GET | `/v1/info` | model versions, tasks with their reason keys and thresholds, routing policy, human-tier settings |
+| GET | `/v1/recent?limit=200` | recent decisions with their comments, newest first (in memory, for the UI) |
+| GET | `/ui` | the moderator UI |
 | GET | `/healthz`, `/readyz` | liveness and readiness |
 
 Clients send `Authorization: Bearer $MODERATION_API_KEY`. The service gathers comments from concurrent requests into
@@ -149,6 +153,19 @@ Run one worker per GPU:
 ```bash
 MODERATION_CONFIG=config/moderation.toml uvicorn modcascade.service.app:app --workers 1
 ```
+
+## Moderator UI
+
+`/ui` shows recent decisions and, for each comment, the path it took through the cascade: the fast tier's scores
+against their thresholds, the router's escalation arithmetic, the LLM's verdict and reasoning, and which tier decided.
+It's one static page ([service/ui.html](../src/modcascade/service/ui.html)) that reads `/v1/recent` with the API key the
+moderator enters; comment text is only ever rendered as text. To fill it for a demo:
+
+```bash
+python -m modcascade.service.replay --url http://localhost:8000 --split validation --n 100
+```
+
+![Moderator UI](images/moderator-ui.png)
 
 ## Research and live paths
 

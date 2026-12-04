@@ -49,7 +49,8 @@ Comment platform ──HTTP──▶ modcascade.service ──▶ modcascade.rou
 ```
 
 Serve with `MODERATION_CONFIG=config/moderation.toml uvicorn modcascade.service.app:app` (see
-[config/moderation.example.toml](config/moderation.example.toml)).
+[config/moderation.example.toml](config/moderation.example.toml)). The moderator UI is at `/ui`: it shows each
+comment's path through the cascade ([docs/architecture.md](docs/architecture.md#moderator-ui)).
 
 ## Shared formats (the parallel-work contract)
 

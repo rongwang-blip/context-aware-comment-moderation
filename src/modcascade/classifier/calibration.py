@@ -2,6 +2,11 @@
 
 Routing compares confidences against thresholds, so they must mean what they say: a 0.9 should be right about 90% of
 the time.
+
+Every model's output is first reduced to one number per comment, the log-odds of a violation ("margin"):
+  - a 2-way softmax head (our own classifiers): logit[violation] − logit[other];
+  - a multi-label sigmoid head (e.g. unitary/toxic-bert): the violation label's logit.
+P(violation) = sigmoid(margin / T) then covers both, and for a 2-way softmax it equals softmax(logits / T).
 """
 
 from __future__ import annotations
@@ -9,38 +14,56 @@ from __future__ import annotations
 import numpy as np
 
 
+def violation_margin(logits: np.ndarray, output: str = "softmax", index: int = 1) -> np.ndarray:
+    """The log-odds of a violation from raw logits, (n,)."""
+    logits = np.asarray(logits, dtype=np.float64)
+    if output == "sigmoid":
+        return logits[:, index]
+    if output == "softmax":
+        others = np.delete(logits, index, axis=1)
+        top = others.max(axis=1, keepdims=True)
+        return logits[:, index] - (top[:, 0] + np.log(np.exp(others - top).sum(axis=1)))
+    raise ValueError(f"Unknown output type {output!r}")
+
+
+def probability(margin: np.ndarray, temperature: float = 1.0) -> np.ndarray:
+    """P(violation) = sigmoid(margin / T), computed stably."""
+    z = np.asarray(margin, dtype=np.float64) / temperature
+    return np.where(z >= 0, 1 / (1 + np.exp(-np.abs(z))), np.exp(-np.abs(z)) / (1 + np.exp(-np.abs(z))))
+
+
 def softmax_positive(logits: np.ndarray, temperature: float = 1.0) -> np.ndarray:
     """P(class 1) from (n, 2) logits."""
-    z = logits / temperature
-    z = z - z.max(axis=1, keepdims=True)
-    e = np.exp(z)
-    return e[:, 1] / e.sum(axis=1)
+    return probability(violation_margin(logits, "softmax", 1), temperature)
 
 
-def _nll(logits: np.ndarray, labels: np.ndarray, temperature: float) -> float:
-    p = np.clip(softmax_positive(logits, temperature), 1e-12, 1 - 1e-12)
+def _nll(margin: np.ndarray, labels: np.ndarray, temperature: float) -> float:
+    p = np.clip(probability(margin, temperature), 1e-12, 1 - 1e-12)
     return float(-np.mean(labels * np.log(p) + (1 - labels) * np.log(1 - p)))
 
 
-def fit_temperature(logits: np.ndarray, labels: np.ndarray) -> float:
+def fit_temperature(margin: np.ndarray, labels: np.ndarray) -> float:
     """The temperature minimizing negative log-likelihood on held-out data.
 
     A one-parameter convex problem in log T, so a bounded golden-section search is exact enough and needs no torch.
     """
+    margin = np.asarray(margin, dtype=np.float64)
+    if margin.ndim == 2:  # (n, 2) logits from a 2-way softmax head
+        margin = violation_margin(margin)
     labels = np.asarray(labels, dtype=float)
     lo, hi = np.log(0.05), np.log(20.0)
     ratio = (np.sqrt(5) - 1) / 2
     a, b = hi - ratio * (hi - lo), lo + ratio * (hi - lo)
-    fa, fb = _nll(logits, labels, np.exp(a)), _nll(logits, labels, np.exp(b))
+    fa, fb = _nll(margin, labels, np.exp(a)), _nll(margin, labels, np.exp(b))
     for _ in range(100):
         if fa < fb:
             hi, b, fb = b, a, fa
             a = hi - ratio * (hi - lo)
-            fa = _nll(logits, labels, np.exp(a))
+            fa = _nll(margin, labels, np.exp(a))
         else:
             lo, a, fa = a, b, fb
             b = lo + ratio * (hi - lo)
-            fb = _nll(logits, labels, np.exp(b))
+            fb = _nll(margin, labels, np.exp(b))
     return float(np.exp((lo + hi) / 2))
 
 

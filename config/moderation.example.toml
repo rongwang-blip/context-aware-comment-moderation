@@ -12,7 +12,7 @@ decision_log = "../results/decisions.jsonl"
 # (e.g. spam, harassment, hate, violence, sexual, off_topic, other).
 [[tasks]]
 name = "toxicity"
-model = "../models/toxicity"
+model = "../models/toxic-bert"     # python -m modcascade.classifier.pretrained --model unitary/toxic-bert ...
 reason = "harassment"
 decision_threshold = 0.5
 escalation_threshold = 0.3   # from `python -m modcascade.routing.sweep --deploy-budget 0.1`

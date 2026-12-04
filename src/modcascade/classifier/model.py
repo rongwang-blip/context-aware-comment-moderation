@@ -10,7 +10,7 @@ import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from modcascade.classifier.artifacts import ModelCard, load_card
-from modcascade.classifier.calibration import softmax_positive
+from modcascade.classifier.calibration import probability, violation_margin
 from modcascade.common.text import normalize
 
 
@@ -76,5 +76,9 @@ class Scorer:
         """Calibrated P(violation) for a classifier, or a [0, 1] score for a regressor."""
         logits = self.logits(comments, parents)
         if self.card.kind == "classification":
-            return softmax_positive(logits, self.card.temperature)
+            return probability(self.margin(logits), self.card.temperature)
         return np.clip(logits[:, 0], 0.0, 1.0)
+
+    def margin(self, logits: np.ndarray) -> np.ndarray:
+        """A classifier's violation log-odds before temperature scaling."""
+        return violation_margin(logits, self.card.output, self.card.positive_index)

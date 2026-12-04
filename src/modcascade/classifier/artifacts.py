@@ -16,8 +16,15 @@ CARD_FILE = "moderation_card.json"
 
 class ModelCard(BaseModel):
     task: str  # e.g. "toxicity", or "context_sensitivity"
-    # classification: P(violation) from a 2-way softmax; regression: a score clipped to [0, 1]
+    # classification: a calibrated P(violation); regression: a score clipped to [0, 1]
     kind: Literal["classification", "regression"]
+    # How a classifier's logits give P(violation) (modcascade.classifier.calibration.violation_margin):
+    # softmax: a 2-way head, violation at `positive_index`; sigmoid: a multi-label head (e.g. Detoxify's toxic-bert),
+    # one independent label per logit, violation at `positive_index`
+    output: Literal["softmax", "sigmoid"] = "softmax"
+    positive_index: int = 1
+    # For multi-label heads: every label's index, e.g. {"toxic": 0, "insult": 4}, so other labels can be read later
+    labels: dict[str, int] = Field(default_factory=dict)
     # comment: the comment alone; parent_comment: (parent, comment) as a text pair
     inputs: Literal["comment", "parent_comment"] = "comment"
     base_model: str

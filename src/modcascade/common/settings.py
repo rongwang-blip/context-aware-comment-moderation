@@ -73,6 +73,8 @@ class ServiceSettings(BaseModel):
     api_key_env: str = "MODERATION_API_KEY"
     # Append every decision as JSON lines here, for audit and offline evaluation
     decision_log: Path | None = None
+    # How many recent decisions (with their comments) the moderator UI can show; 0 turns it off. In memory only.
+    recent_decisions: int = Field(default=1000, ge=0)
 
 
 class Settings(BaseModel):
