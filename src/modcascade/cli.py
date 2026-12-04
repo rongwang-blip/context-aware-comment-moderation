@@ -1,7 +1,9 @@
 """The `modcascade` command: set up, run and feed the moderation service.
 
+    modcascade doctor    # check this machine: Python, packages, GPU, data, models, config, UI build
     modcascade setup     # data, the toxic-bert fast tier, and config/moderation.toml with a fitted threshold
-    modcascade serve     # the service, with the moderator UI at http://localhost:8000/ui
+    modcascade serve     # the service and the moderator UI, at http://localhost:8000/ui/
+    modcascade dev       # for UI work: the service with auto-reload plus the UI's dev server
     modcascade replay    # stream dataset comments through a running service
 
 Research steps (training, prediction, sweeps) keep their own commands: see docs/usage.md.
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -104,8 +107,56 @@ def serve(args: argparse.Namespace) -> None:
         sys.exit(f"No config at {config}: run `modcascade setup` first")
     os.environ["MODERATION_CONFIG"] = str(config)
     host = "localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host
-    print(f"Moderator UI: http://{host}:{args.port}/ui   (Ctrl+C to stop)")
-    uvicorn.run("modcascade.service.app:app", host=args.host, port=args.port, workers=1, log_level="info")
+    print(f"Moderator UI: http://{host}:{args.port}/ui/   (Ctrl+C to stop)")
+    uvicorn.run(
+        "modcascade.service.app:app", host=args.host, port=args.port, workers=1, log_level="info",
+        reload=args.reload, reload_dirs=[str(Path(__file__).parent)] if args.reload else None,
+    )
+
+
+def doctor(args: argparse.Namespace) -> None:
+    from modcascade.doctor import report, run_checks
+
+    sys.exit(report(run_checks()))
+
+
+def dev(args: argparse.Namespace) -> None:
+    """The service with auto-reload and Vite on :5173, which forwards API calls to the service. Ctrl+C stops both."""
+    import signal
+    import subprocess
+    import time
+
+    ui = schema.REPO_ROOT / "ui"
+    npm = shutil.which("npm")
+    if npm is None:
+        sys.exit("npm isn't installed: install Node 20+ to work on the UI (`modcascade serve` needs no Node)")
+    if not CONFIG.is_file():
+        sys.exit(f"No config at {CONFIG}: run `modcascade setup` first")
+    if not (ui / "node_modules").is_dir():
+        print("Installing the UI's packages…")
+        subprocess.run([npm, "install", "--no-audit", "--no-fund"], cwd=ui, check=True)
+
+    # Own process groups, so Ctrl+C stops each server and everything it started
+    processes = [
+        subprocess.Popen([sys.executable, "-m", "modcascade.cli", "serve", "--reload", "--port", str(args.port)], start_new_session=True),
+        subprocess.Popen([npm, "run", "dev", "--", "--strictPort"], cwd=ui, start_new_session=True,
+                         env={**os.environ, "MODCASCADE_API": f"http://localhost:{args.port}"}),
+    ]
+    print(f"\nUI with hot reload: http://localhost:5173/ui/   API: http://localhost:{args.port}   (Ctrl+C stops both)\n")
+    try:
+        while all(p.poll() is None for p in processes):
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for p in processes:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGTERM)
+        for p in processes:
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
 
 
 def replay(args: argparse.Namespace) -> None:
@@ -122,6 +173,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="modcascade", description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
 
+    p = commands.add_parser("doctor", help="check this machine and say how to fix what's missing")
+    p.set_defaults(run=doctor)
+
     p = commands.add_parser("setup", help="prepare data, the fast tier and a config")
     p.add_argument("--fast-tier", default="unitary/toxic-bert", help="Hub classifier to import as the fast tier")
     p.add_argument("--context-model", type=Path, help=f"context-sensitivity model (default: {_relative(CONTEXT_MODEL)} if present)")
@@ -134,7 +188,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--config", default=str(CONFIG))
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--reload", action="store_true", help="restart when the Python code changes (development)")
     p.set_defaults(run=serve)
+
+    p = commands.add_parser("dev", help="the service with auto-reload plus the UI dev server, for UI work")
+    p.add_argument("--port", type=int, default=8000, help="the service's port (the UI dev server is on 5173)")
+    p.set_defaults(run=dev)
 
     p = commands.add_parser("replay", help="stream dataset comments through a running service")
     p.add_argument("--url", default="http://localhost:8000")

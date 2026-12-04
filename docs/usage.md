@@ -2,14 +2,30 @@
 
 Everything you run in this repo, in one place. How it works: [architecture.md](architecture.md).
 
-## 1. Install
+## Commands at a glance
+
+| What | Command |
+|---|---|
+| Install | `uv sync --extra ml --extra serve --extra eval` |
+| Check this machine | `uv run modcascade doctor` |
+| Set up once | `uv run modcascade setup` |
+| **Run the backend and the UI** | `uv run modcascade serve`, then open http://localhost:8000/ui/ |
+| Work on the UI (hot reload) | `uv run modcascade dev`, then open http://localhost:5173/ui/ |
+| Tests | `uv run pytest` |
+
+The backend and frontend run as **one server**. `modcascade serve` serves the API and the built UI together; Node is
+only needed to change the UI. Prefix commands with `uv run`, or activate the environment once with
+`source .venv/bin/activate`.
+
+## 1. Install and check
 
 ```bash
 uv sync --extra ml --extra serve --extra eval     # or: pip install -e ".[ml,serve,eval]"
+modcascade doctor
 ```
 
-Prefix commands with `uv run` (e.g. `uv run modcascade serve`), or activate the environment first:
-`source .venv/bin/activate`.
+`doctor` checks Python, the packages, the GPU, the data, the models, the config, the UI build, Node (only for UI work)
+and port 8000. For anything missing it prints the command that fixes it, and it exits non-zero if something won't run.
 
 ## 2. Set up (once)
 
@@ -32,10 +48,10 @@ modcascade setup --force --context-model models/context_sensitivity --context-we
 ## 3. Run the service and the moderator UI
 
 ```bash
-modcascade serve
+modcascade serve                 # --port 8001 if 8000 is taken; --reload restarts on Python changes
 ```
 
-Open **http://localhost:8000/ui**. From Windows with WSL, `localhost` works too.
+Open **http://localhost:8000/ui/**. From Windows with WSL, `localhost` works too.
 
 The UI has three pages:
 
@@ -77,10 +93,33 @@ The UI is React + Tailwind in `ui/`. Its build is committed into the Python pack
 so running the service needs no Node. To change the UI:
 
 ```bash
-cd ui && npm install
-npm run dev        # http://localhost:5173/ui/, calling a `modcascade serve` running on :8000
-npm run build      # rebuild into the package; commit the result
+modcascade dev                   # installs the UI's packages the first time
 ```
+
+This runs the backend with auto-reload and the UI's dev server with hot reload. Open http://localhost:5173/ui/; Ctrl+C
+stops both. When you're done, build into the package and commit the result:
+
+```bash
+cd ui && npm run build
+```
+
+### Deploying
+
+The same command, with production settings:
+
+```bash
+MODERATION_API_KEY=<a long random key> modcascade serve --host 0.0.0.0 --port 8000
+```
+
+- **Config:** in the server's `config/moderation.toml`, set `demo_replay = false` and `device = "cuda"` if there is a
+  GPU. Copy the model folders (`models/`) to the server, or run `modcascade setup` there.
+- **Workers:** run one process per GPU (each loads its own models); the service batches requests itself. To use several
+  GPUs, run one process per GPU on its own port behind a load balancer, with `device = "cuda:N"`.
+- **Network:** put it behind a reverse proxy with HTTPS (nginx, Caddy). Every API call and the UI need the key. The
+  store (`results/moderation.db`) holds comment text, so keep `results/` private and back it up if decisions matter.
+- **Health checks:** `GET /healthz` (process up) and `GET /readyz` (models loaded).
+- **Great Lakes:** run the service in a GPU job only for demos or benchmarks. Training and prediction commands work the
+  same there in batch jobs.
 
 ## 4. Research workflow
 
@@ -129,6 +168,7 @@ The tests use fake tiers, so they need no models or GPU and run in about a secon
 | UI says "Wrong or missing API key" | The service was started with `MODERATION_API_KEY`: enter that key and click Connect |
 | "Load demo comments" is missing | Turn on **Demo comments** on the Configuration page |
 | UI says "The UI isn't built" | `cd ui && npm install && npm run build` |
+| Anything else | `modcascade doctor` |
 | "Demo: … is missing" | The processed data isn't there: run `modcascade setup` |
 | Slow on CPU | Set `device = "cuda"` in the config if you have a GPU; on CPU, toxic-bert scores about 20 comments/s |
 | Port already in use | `modcascade serve --port 8001` |
