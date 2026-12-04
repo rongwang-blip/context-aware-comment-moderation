@@ -88,6 +88,18 @@ def test_example_config_loads_and_resolves_paths():
     assert settings.routing.context_model == REPO / "models" / "context_sensitivity"
 
 
+def test_config_keeps_absolute_paths(tmp_path):
+    config = tmp_path / "moderation.toml"
+    config.write_text(
+        '[[tasks]]\nname = "toxicity"\nmodel = "/srv/models/toxicity"\nreason = "harassment"\n'
+        'escalation_threshold = 0.2\n[routing]\npolicy = "confidence_plus_context"\n'
+        'context_model = "rel/context"\n'
+    )
+    settings = load_settings(config)
+    assert settings.tasks[0].model == Path("/srv/models/toxicity")
+    assert settings.routing.context_model == tmp_path / "rel" / "context"
+
+
 def test_config_rejects_context_policy_without_model():
     with pytest.raises(ValidationError):
         Settings.model_validate({

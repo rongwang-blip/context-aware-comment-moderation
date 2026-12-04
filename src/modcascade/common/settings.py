@@ -91,7 +91,9 @@ class Settings(BaseModel):
 
 
 def _resolve(value: Path | None, base: Path) -> Path | None:
-    return None if value is None or value.is_absolute() else (base / value).resolve()
+    if value is None or value.is_absolute():
+        return value
+    return (base / value).resolve()
 
 
 def load_settings(path: str | Path | None = None) -> Settings:
