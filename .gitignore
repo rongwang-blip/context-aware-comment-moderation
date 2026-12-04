@@ -246,3 +246,5 @@ checkpoints/
 !/data/splits/split_manifest.csv
 
 
+# Experiment outputs (predictions, sweeps, plots)
+results/

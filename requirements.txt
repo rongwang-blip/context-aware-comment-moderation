@@ -1,0 +1,10 @@
+# fast tier
+torch
+transformers
+datasets
+scikit-learn
+# LLM tier (install on Great Lakes)
+vllm
+# eval
+pandas
+matplotlib
