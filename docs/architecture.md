@@ -145,7 +145,12 @@ class Decision(BaseModel):
 | GET | `/v1/recent?limit=200` | stored decisions with their comments, newest first, and the total (for the UI) |
 | DELETE | `/v1/recent` | deletes every stored decision (the UI's "Clear all"); the audit log is kept |
 | POST | `/v1/demo/replay` | `{"n": 50, "split": "validation"}`: streams dataset comments through the cascade in the background (only with `service.demo_replay = true`) |
-| GET | `/ui` | the moderator UI |
+| GET | `/v1/config` | live settings, the config file's values, the revision, the settings that need a restart |
+| PUT | `/v1/config` | saves new live settings (a `RuntimeConfig`) as an override and applies them to the next batch |
+| POST | `/v1/config/reset`, `/v1/config/reload` | drop the override; re-read the config file from disk |
+| GET | `/v1/config/history` | recent configuration changes |
+| GET | `/v1/docs`, `/v1/docs/{name}` | the README and `docs/*.md`, for the UI's docs page (no key needed) |
+| GET | `/ui/` | the moderator UI (`/` redirects there) |
 | GET | `/healthz`, `/readyz` | liveness and readiness |
 
 Clients send `Authorization: Bearer $MODERATION_API_KEY`. The service gathers comments from concurrent requests into
@@ -157,6 +162,15 @@ MODERATION_CONFIG=config/moderation.toml uvicorn modcascade.service.app:app --wo
 ```
 
 ## Moderator UI
+
+The UI is a React + Tailwind app in `ui/`, built into `src/modcascade/service/static/` and served by the service. It
+has three pages: Moderation, Configuration and Docs.
+
+**Live configuration** ([service/config.py](../src/modcascade/service/config.py)): `RuntimeConfig` holds the settings
+that can change without reloading models. The config file is the base, and edits from the UI are stored in SQLite as an
+override with a history of changes. The pipeline swaps its settings whole between batches, so no decision mixes old and
+new values. Each decision records the revision it was made under (`model_versions.config`) and the thresholds its
+scores were routed with.
 
 `/ui` shows recent decisions and, for each comment, the path it took through the cascade: the fast tier's scores
 against their thresholds, the router's escalation arithmetic, the LLM's verdict and reasoning, and which tier decided.

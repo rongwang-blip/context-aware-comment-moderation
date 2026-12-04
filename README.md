@@ -23,6 +23,7 @@ See [docs/architecture.md](docs/architecture.md) for the system diagram and each
 | [src/modcascade/eval/](src/modcascade/eval/) | joint | Metrics, frontier plots (RQ1), human-tier simulation, error analysis |
 | [llm/](llm/) | Member A | LLM tier (its own uv project): vLLM serving, policy prompts, context conditions (RQ3); plugs into routing via [llm_tier.py](src/modcascade/routing/llm_tier.py) |
 | [data/](data/) | Member A | Preprocessing, the grouped stratified split and its frozen manifest |
+| [ui/](ui/) | Member B | The moderator UI (React + Tailwind); built into the package, so serving needs no Node |
 | [demo/](demo/) | joint | Moderator-view prototype (lowest priority) |
 | [docs/](docs/) | joint | [Usage](docs/usage.md) and [architecture](docs/architecture.md) |
 | [config/](config/) | — | Service config example |

@@ -13,11 +13,12 @@ import logging
 import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import Protocol
 
 from modcascade.classifier.tier import FastScores, FastTierProtocol
 from modcascade.common.contract import Action, Decision, LLMVerdict, ModerationRequest, Route, TaskScore, Tier
-from modcascade.common.settings import HumanSettings, Settings, TaskSpec
+from modcascade.common.settings import HumanSettings, RuntimeConfig, Settings, TaskSpec
 from modcascade.common.text import normalize
 from modcascade.routing.audit import DecisionSink, NullSink
 from modcascade.routing.llm_tier import LLMTier
@@ -60,6 +61,16 @@ def _summary(score: TaskScore) -> str:
     return text
 
 
+@dataclass(frozen=True)
+class PipelineConfig:
+    """The routing settings one batch is decided with. Swapped whole, so a decision never mixes old and new values."""
+
+    tasks: tuple[TaskSpec, ...]
+    policy: EscalationPolicy
+    human: HumanSettings
+    revision: str = ""
+
+
 class ModerationPipeline:
     def __init__(
         self,
@@ -72,11 +83,10 @@ class ModerationPipeline:
         llm_timeout_s: float = 30.0,
         llm_max_concurrency: int = 8,
         sink: DecisionSink | None = None,
+        revision: str = "",
     ):
         self.fast = fast
-        self.tasks = list(tasks)
-        self.policy = policy
-        self.human = human
+        self._config = PipelineConfig(tuple(tasks), policy, human, revision)
         self.llm = llm
         self.llm_timeout_s = llm_timeout_s
         self._llm_slots = asyncio.Semaphore(llm_max_concurrency)
@@ -95,21 +105,49 @@ class ModerationPipeline:
             llm_timeout_s=settings.llm.timeout_s,
             llm_max_concurrency=settings.llm.max_concurrency,
             sink=sink,
+            revision=RuntimeConfig.from_settings(settings).revision,
+        )
+
+    def configure(self, settings: Settings) -> None:
+        """Switches to new thresholds and routing for the next batch. Batches already running finish with the old."""
+        self._config = PipelineConfig(
+            tuple(settings.tasks),
+            make_policy(settings.routing.policy, settings.routing.context_weight),
+            settings.human,
+            RuntimeConfig.from_settings(settings).revision,
         )
 
     @property
-    def versions(self) -> dict[str, str]:
+    def tasks(self) -> tuple[TaskSpec, ...]:
+        return self._config.tasks
+
+    @property
+    def policy(self) -> EscalationPolicy:
+        return self._config.policy
+
+    @property
+    def human(self) -> HumanSettings:
+        return self._config.human
+
+    def _versions(self, config: PipelineConfig) -> dict[str, str]:
         versions = dict(self.fast.versions)
-        versions["routing"] = self.policy.name
+        versions["routing"] = config.policy.name
+        if config.revision:
+            versions["config"] = config.revision
         return versions
+
+    @property
+    def versions(self) -> dict[str, str]:
+        return self._versions(self._config)
 
     async def moderate(self, requests: Sequence[ModerationRequest]) -> list[Decision]:
         start = time.perf_counter()
+        config = self._config
         to_score = [i for i, request in enumerate(requests) if normalize(request.text)]
         scored = await self.fast.score([requests[i] for i in to_score]) if to_score else []
         by_index = dict(zip(to_score, scored, strict=True))
         decisions = list(
-            await asyncio.gather(*(self._decide(r, by_index.get(i), start) for i, r in enumerate(requests)))
+            await asyncio.gather(*(self._decide(r, by_index.get(i), start, config) for i, r in enumerate(requests)))
         )
         await self.sink.record(requests, decisions)
         return decisions
@@ -119,14 +157,16 @@ class ModerationPipeline:
 
     # ── One comment ──────────────────────────────────────────────────────────────
 
-    async def _decide(self, request: ModerationRequest, fast: FastScores | None, start: float) -> Decision:
+    async def _decide(
+        self, request: ModerationRequest, fast: FastScores | None, start: float, config: PipelineConfig
+    ) -> Decision:
         def decision(action: Action, tier: Tier, **fields) -> Decision:
             return Decision(
                 comment_id=request.comment_id,
                 action=action,
                 decided_by=tier,
                 latency_ms=(time.perf_counter() - start) * 1000,
-                model_versions=self.versions,
+                model_versions=self._versions(config),
                 **fields,
             )
 
@@ -135,9 +175,10 @@ class ModerationPipeline:
             return decision(Action.ALLOW, Tier.RULE, explanation=note)
 
         scores = [
-            route_task(task, fast.p_violation[task.name], fast.context_sensitivity, self.policy) for task in self.tasks
+            route_task(task, fast.p_violation[task.name], fast.context_sensitivity, config.policy)
+            for task in config.tasks
         ]
-        specs = {task.name: task for task in self.tasks}
+        specs = {task.name: task for task in config.tasks}
 
         def reason(score: TaskScore) -> str:
             return resolve_reason(specs[score.task].reason, request.allowed_reasons)
@@ -157,11 +198,11 @@ class ModerationPipeline:
         answered = False
         for score, verdict in zip(escalated, verdicts, strict=True):
             if verdict is None or verdict.error:
-                if self.human.on_llm_unavailable == "review":
+                if config.human.on_llm_unavailable == "review":
                     doubts.append((score, verdict))
             else:
                 answered = True
-                if llm_uncertainty(verdict.p_violation, verdict.agreement) >= self.human.uncertainty_threshold:
+                if llm_uncertainty(verdict.p_violation, verdict.agreement) >= config.human.uncertainty_threshold:
                     doubts.append((score, verdict))
                 elif verdict.violates:
                     violations.append((score, verdict))

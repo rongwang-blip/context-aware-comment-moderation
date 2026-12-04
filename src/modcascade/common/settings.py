@@ -6,12 +6,13 @@ models.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tomllib
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CONFIG_ENV = "MODERATION_CONFIG"
 
@@ -93,6 +94,63 @@ class Settings(BaseModel):
         if len(names) != len(set(names)):
             raise ValueError(f"task names must be unique: {names}")
         return self
+
+
+class TaskRuntime(BaseModel):
+    """A task's settings that can change while the service runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    decision_threshold: float = Field(ge=0, le=1)
+    escalation_threshold: float = Field(ge=0)
+
+
+class RuntimeConfig(BaseModel):
+    """Everything the moderator UI may change without a restart: thresholds, routing, the human tier and the demo
+    switch. Model paths, devices, the store and the LLM plug-in need a restart and stay in the config file."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tasks: dict[str, TaskRuntime]
+    routing_policy: Literal["confidence_only", "confidence_plus_context"]
+    context_weight: float = Field(ge=0, le=10)
+    human: HumanSettings
+    demo_replay: bool
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> RuntimeConfig:
+        return cls(
+            tasks={
+                t.name: TaskRuntime(
+                    reason=t.reason, decision_threshold=t.decision_threshold, escalation_threshold=t.escalation_threshold
+                )
+                for t in settings.tasks
+            },
+            routing_policy=settings.routing.policy,
+            context_weight=settings.routing.context_weight,
+            human=settings.human,
+            demo_replay=settings.service.demo_replay,
+        )
+
+    @property
+    def revision(self) -> str:
+        """A short hash identifying these values, recorded in every decision made under them."""
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()[:10]
+
+    def apply_to(self, settings: Settings) -> Settings:
+        """A copy of `settings` with these values."""
+        settings = settings.model_copy(deep=True)
+        for task in settings.tasks:
+            runtime = self.tasks[task.name]
+            task.reason = runtime.reason
+            task.decision_threshold = runtime.decision_threshold
+            task.escalation_threshold = runtime.escalation_threshold
+        settings.routing.policy = self.routing_policy
+        settings.routing.context_weight = self.context_weight
+        settings.human = self.human.model_copy()
+        settings.service.demo_replay = self.demo_replay
+        return settings
 
 
 def _resolve(value: Path | None, base: Path) -> Path | None:

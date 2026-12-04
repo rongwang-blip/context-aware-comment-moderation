@@ -14,19 +14,22 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from importlib.resources import files
+from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from modcascade.common.contract import BatchRequest, BatchResponse, Decision, ModerationRequest
-from modcascade.common.settings import Settings, load_settings
+from modcascade.common import schema
+from modcascade.common.settings import CONFIG_ENV, RuntimeConfig, Settings, load_settings
 from modcascade.routing.audit import DecisionStore, FanOutSink, JsonlDecisionSink
 from modcascade.routing.llm_tier import LLMTier, load_llm_tier
 from modcascade.routing.pipeline import ModerationPipeline
+from modcascade.service.config import ConfigError, ConfigManager, ConfigStore
 
 logger = logging.getLogger("moderation.service")
 _bearer = HTTPBearer(auto_error=False)
@@ -42,6 +45,7 @@ class Runtime:
     store: DecisionStore | None = None  # what the moderator UI shows
     demo_replay: bool = False  # whether the UI may stream dataset comments through the cascade
     demo_task: asyncio.Task | None = None
+    config: ConfigManager | None = None  # live configuration, for the UI's config page
 
 
 class DemoReplay(BaseModel):
@@ -53,7 +57,11 @@ DEMO_BATCH = 4
 DEMO_DELAY_S = 0.15
 
 
-async def _build_runtime(settings: Settings) -> Runtime:
+STATIC_DIR = Path(__file__).parent / "static"  # the built React UI (ui/ → npm run build)
+DOCS_DIR = schema.REPO_ROOT / "docs"
+
+
+async def _build_runtime(settings: Settings, config_path: Path | None = None) -> Runtime:
     from modcascade.classifier.tier import FastTier  # torch, only when serving for real
     from modcascade.service.batching import BatchingFastScorer
 
@@ -72,10 +80,21 @@ async def _build_runtime(settings: Settings) -> Runtime:
         logger.warning("%s is unset: the API accepts unauthenticated requests", settings.service.api_key_env)
     pipeline = ModerationPipeline.from_settings(settings, scorer, llm, sink)
     logger.info("Ready: %s", pipeline.versions)
-    return Runtime(
+    rt = Runtime(
         pipeline=pipeline, settings=settings, api_key=api_key, llm=llm, scorer=scorer, store=store,
         demo_replay=service.demo_replay,
     )
+
+    def apply(effective: Settings) -> None:
+        pipeline.configure(effective)
+        rt.demo_replay = effective.service.demo_replay
+        logger.info("Configuration %s applied", RuntimeConfig.from_settings(effective).revision)
+
+    rt.config = ConfigManager(
+        settings, ConfigStore(service.store or ":memory:"), apply, config_path,
+        has_context_model=settings.routing.context_model is not None,
+    )
+    return rt
 
 
 async def _stream_demo(rt: Runtime, requests: list[ModerationRequest]) -> None:
@@ -93,7 +112,11 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.runtime = runtime or await _build_runtime(load_settings())
+        if runtime is None:
+            path = Path(os.environ.get(CONFIG_ENV, "")).resolve()
+            app.state.runtime = await _build_runtime(load_settings(path), path)
+        else:
+            app.state.runtime = runtime
         try:
             yield
         finally:
@@ -107,6 +130,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 await built.llm.aclose()
             if built.store is not None and runtime is None:
                 built.store.close()
+                if built.config is not None:
+                    built.config.store.close()
 
     app = FastAPI(title="Comment moderation", version="0.1.0", lifespan=lifespan)
 
@@ -189,10 +214,98 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         rt.demo_task = asyncio.create_task(_stream_demo(rt, [to_request(e) for e in examples]))
         return {"queued": len(examples)}
 
-    @app.get("/ui", response_class=HTMLResponse, include_in_schema=False)
-    async def ui() -> HTMLResponse:
-        """The moderator UI. A static page: it fetches data with the API key the moderator enters."""
-        return HTMLResponse(files("modcascade.service").joinpath("ui.html").read_text(encoding="utf-8"))
+    # ── Live configuration ──────────────────────────────────────────────────────
+
+    def config_manager(rt: Runtime) -> ConfigManager:
+        if rt.config is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Live configuration isn't available in this service")
+        return rt.config
+
+    def config_view(rt: Runtime, **extra) -> dict:
+        view = config_manager(rt).view()
+        view["restart_only"]["api_key_required"] = rt.api_key is not None
+        return {**view, **extra}
+
+    @app.get("/v1/config")
+    async def get_config(rt: Runtime = Depends(authorize)) -> dict:
+        """The live settings, the file's values, and the settings that need a restart."""
+        return config_view(rt)
+
+    @app.put("/v1/config")
+    async def put_config(body: RuntimeConfig, rt: Runtime = Depends(authorize)) -> dict:
+        """Saves new live settings as an override of the file's and applies them to the next batch."""
+        try:
+            await asyncio.to_thread(config_manager(rt).update, body)
+        except ConfigError as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from None
+        return config_view(rt)
+
+    @app.post("/v1/config/reset")
+    async def reset_config(rt: Runtime = Depends(authorize)) -> dict:
+        """Drops the override: the config file's values apply again."""
+        await asyncio.to_thread(config_manager(rt).reset)
+        return config_view(rt)
+
+    @app.post("/v1/config/reload")
+    async def reload_config(rt: Runtime = Depends(authorize)) -> dict:
+        """Re-reads the config file from disk. An override, if any, still wins."""
+        try:
+            restart = await asyncio.to_thread(config_manager(rt).reload)
+        except (ConfigError, ValueError, OSError) as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Couldn't reload the config file: {error}") from None
+        return config_view(rt, restart_needed=restart)
+
+    @app.get("/v1/config/history")
+    async def config_history(limit: int = Query(20, ge=1, le=200), rt: Runtime = Depends(authorize)) -> dict:
+        items = await asyncio.to_thread(config_manager(rt).store.history, limit)
+        return {"items": [{**i, "runtime": i["runtime"].model_dump()} for i in items]}
+
+    # ── Docs and the UI ─────────────────────────────────────────────────────────
+
+    def doc_files() -> dict[str, Path]:
+        """Name → file: the README, then docs/*.md (usage and architecture first)."""
+        found = {"readme": schema.REPO_ROOT / "README.md"} if (schema.REPO_ROOT / "README.md").is_file() else {}
+        order = {"usage": 0, "architecture": 1}
+        for path in sorted(DOCS_DIR.glob("*.md"), key=lambda p: (order.get(p.stem, 9), p.stem)) if DOCS_DIR.is_dir() else []:
+            found[path.stem] = path
+        return found
+
+    def title_of(path: Path) -> str:
+        if path.name == "README.md":
+            return "Overview"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("# "):
+                return line[2:].strip()
+        return path.stem.replace("-", " ").title()
+
+    @app.get("/v1/docs")
+    async def list_docs() -> dict:
+        """The project's documentation pages (no key needed: it's the repo's own docs)."""
+        return {"items": [{"name": name, "title": title_of(path)} for name, path in doc_files().items()]}
+
+    @app.get("/v1/docs/{name}")
+    async def get_doc(name: str) -> dict:
+        path = doc_files().get(name)  # only listed names: no paths from the request reach the filesystem
+        if path is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such page")
+        return {"name": name, "title": title_of(path), "markdown": path.read_text(encoding="utf-8")}
+
+    if DOCS_DIR.is_dir():
+        app.mount("/docs-assets", StaticFiles(directory=DOCS_DIR), name="docs-assets")
+
+    @app.get("/", include_in_schema=False)
+    async def root() -> RedirectResponse:
+        return RedirectResponse("/ui/")
+
+    if (STATIC_DIR / "index.html").is_file():
+        app.mount("/ui", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
+    else:
+        @app.get("/ui", include_in_schema=False)
+        async def ui_missing() -> HTMLResponse:
+            return HTMLResponse(
+                "<p>The UI isn't built. Run <code>npm install && npm run build</code> in <code>ui/</code>.</p>",
+                status_code=503,
+            )
 
     @app.post("/v1/moderate", response_model=Decision)
     async def moderate(body: ModerationRequest, rt: Runtime = Depends(authorize)) -> Decision:

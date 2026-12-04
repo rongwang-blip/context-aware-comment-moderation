@@ -114,9 +114,10 @@ def test_recent_decisions_and_ui():
         assert client.delete("/v1/recent", headers=auth).json() == {"deleted": 3}
         assert client.get("/v1/recent", headers=auth).json()["total"] == 0
 
-        page = client.get("/ui")  # the page itself holds no data, so it needs no key
+        page = client.get("/ui/")  # the built React app; it holds no data, so it needs no key
         assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
-        assert "innerHTML" not in page.text  # comment text is only ever set as text
+        assert '<div id="root">' in page.text
+        assert client.get("/", follow_redirects=False).headers["location"] == "/ui/"
 
 
 def test_service_answers_503_when_the_fast_tier_fails():
@@ -173,3 +174,104 @@ def test_demo_replay(monkeypatch):
         assert body["total"] == 2
         assert {i["request"]["comment_id"] for i in body["items"]} == {"0", "1"}
         assert "label" not in body["items"][0]["request"]  # gold labels never reach the service
+
+
+def _config_client(tmp_path, *, has_context_model=True):
+    """A service whose live config is managed like the real one's, persisted in a SQLite file."""
+    from modcascade.common.settings import Settings
+    from modcascade.service.config import ConfigManager, ConfigStore
+
+    config = tmp_path / "moderation.toml"
+    config.write_text(
+        '[[tasks]]\nname = "toxicity"\nmodel = "m"\nreason = "harassment"\nescalation_threshold = 0.2\n'
+        '[routing]\npolicy = "confidence_only"\n'
+    )
+    from modcascade.common.settings import load_settings
+
+    settings = load_settings(config)
+    store = DecisionStore(":memory:")
+    pipeline = make_pipeline(FakeFast(FAST), sink=store)
+    rt = Runtime(pipeline=pipeline, store=store, settings=settings)
+
+    def apply(effective: Settings) -> None:
+        pipeline.configure(effective)
+        rt.demo_replay = effective.service.demo_replay
+
+    rt.config = ConfigManager(settings, ConfigStore(tmp_path / "db.sqlite"), apply, config, has_context_model)
+    return create_app(rt), config
+
+
+def test_live_config_update_reset_and_reload(tmp_path):
+    from fastapi.testclient import TestClient
+
+    app, config_file = _config_client(tmp_path)
+    with TestClient(app) as client:
+        view = client.get("/v1/config").json()
+        assert view["source"] == "file" and view["effective"] == view["file"]
+        assert view["effective"]["tasks"]["toxicity"]["escalation_threshold"] == 0.2
+        assert view["restart_only"]["api_key_required"] is False
+        first = view["revision"]
+
+        # "hmm" has p = 0.5: escalated (to review) at threshold 0.2, decided by the fast tier at 0.6
+        assert client.post("/v1/moderate", json={"comment_id": "1", "text": "hmm"}).json()["action"] == "review"
+        edited = {**view["effective"], "tasks": {"toxicity": {**view["effective"]["tasks"]["toxicity"], "escalation_threshold": 0.6}}}
+        view = client.put("/v1/config", json=edited).json()
+        assert view["source"] == "override" and view["revision"] != first
+        decision = client.post("/v1/moderate", json={"comment_id": "2", "text": "hmm"}).json()
+        assert (decision["action"], decision["decided_by"]) == ("remove", "fast")
+        assert decision["model_versions"]["config"] == view["revision"]
+        assert decision["scores"][0]["escalation_threshold"] == 0.6
+
+        bad = {**edited, "tasks": {"other": edited["tasks"]["toxicity"]}}
+        assert client.put("/v1/config", json=bad).status_code == 422
+        assert client.put("/v1/config", json={**edited, "context_weight": -1}).status_code == 422
+        assert client.put("/v1/config", json={**edited, "surprise": 1}).status_code == 422
+
+        # Reload re-reads the file; the override still wins
+        config_file.write_text(config_file.read_text().replace("escalation_threshold = 0.2", "escalation_threshold = 0.3"))
+        view = client.post("/v1/config/reload").json()
+        assert view["file"]["tasks"]["toxicity"]["escalation_threshold"] == 0.3
+        assert view["effective"]["tasks"]["toxicity"]["escalation_threshold"] == 0.6
+
+        view = client.post("/v1/config/reset").json()
+        assert view["source"] == "file" and view["effective"]["tasks"]["toxicity"]["escalation_threshold"] == 0.3
+        assert [h["action"] for h in client.get("/v1/config/history").json()["items"]] == ["reset", "reload", "update"]
+
+
+def test_live_config_override_survives_restart(tmp_path):
+    from fastapi.testclient import TestClient
+
+    app, _ = _config_client(tmp_path)
+    with TestClient(app) as client:
+        edited = client.get("/v1/config").json()["effective"]
+        edited["human"]["uncertainty_threshold"] = 0.1
+        client.put("/v1/config", json=edited)
+
+    app, _ = _config_client(tmp_path)  # a new service on the same database
+    with TestClient(app) as client:
+        view = client.get("/v1/config").json()
+        assert view["source"] == "override" and view["effective"]["human"]["uncertainty_threshold"] == 0.1
+
+
+def test_context_policy_needs_a_context_model(tmp_path):
+    from fastapi.testclient import TestClient
+
+    app, _ = _config_client(tmp_path, has_context_model=False)
+    with TestClient(app) as client:
+        edited = {**client.get("/v1/config").json()["effective"], "routing_policy": "confidence_plus_context"}
+        response = client.put("/v1/config", json=edited)
+        assert response.status_code == 422 and "context model" in response.json()["detail"]
+
+
+def test_docs_pages():
+    from fastapi.testclient import TestClient
+
+    with TestClient(_client()) as client:
+        names = [d["name"] for d in client.get("/v1/docs").json()["items"]]
+        assert names[:3] == ["readme", "usage", "architecture"]
+        assert client.get("/v1/docs").json()["items"][0]["title"] == "Overview"
+        usage = client.get("/v1/docs/usage").json()
+        assert usage["title"] == "Usage" and usage["markdown"].startswith("# Usage")
+        assert client.get("/v1/docs/..%2Fpyproject").status_code == 404
+        assert client.get("/v1/docs/nope").status_code == 404
+        assert client.get("/docs-assets/images/moderator-ui.png").headers["content-type"] == "image/png"

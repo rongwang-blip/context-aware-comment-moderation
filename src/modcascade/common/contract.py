@@ -76,6 +76,10 @@ class TaskScore(BaseModel):
     context_sensitivity: float | None = None
     escalation_score: float
     route: Route
+    # The settings this score was routed with, so a decision stays explainable after the config changes
+    decision_threshold: float | None = None
+    escalation_threshold: float | None = None
+    context_weight: float | None = None  # set under confidence_plus_context
 
 
 class LLMVerdict(BaseModel):

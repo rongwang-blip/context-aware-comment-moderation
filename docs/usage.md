@@ -37,7 +37,13 @@ modcascade serve
 
 Open **http://localhost:8000/ui**. From Windows with WSL, `localhost` works too.
 
-| In the UI | What it does |
+The UI has three pages:
+
+- **Moderation**: decisions, and each comment's path through the cascade.
+- **Configuration**: change the live settings.
+- **Docs**: this documentation, with its diagrams.
+
+| On the Moderation page | What it does |
 |---|---|
 | **Load demo comments** | Streams 50 random validation comments through the cascade. You watch them arrive; gold labels are never sent. |
 | **+ Try a comment** | Moderates a comment you type, with an optional parent comment |
@@ -47,10 +53,34 @@ Open **http://localhost:8000/ui**. From Windows with WSL, `localhost` works too.
 
 Decisions are stored in `results/moderation.db` (SQLite), so they survive restarts. Stop the service with Ctrl+C.
 
+### Changing settings while it runs
+
+The **Configuration** page edits the thresholds (escalation, decision, LLM uncertainty), the routing policy and context
+weight, the fallback when the LLM is unavailable, and the demo switch.
+
+- **Save:** changes apply to the next comments without a restart. They're stored in the database as an override of
+  `config/moderation.toml` and survive restarts. Every decision records the configuration revision it was made under.
+- **Reset to file:** drops the override, so the config file's values apply again.
+- **Reload file:** re-reads `config/moderation.toml` after you edit it. An override, if there is one, still wins.
+
+Model paths, the device, batching, the store and the LLM plug-in are shown read-only. They need a restart: edit the
+file, then restart `modcascade serve`.
+
 From another terminal, the same replay as the demo button: `modcascade replay --n 100`.
 
 **API key.** Locally, no key is needed. To require one, start the service with `MODERATION_API_KEY=<key> modcascade
 serve` and enter the key in the UI. The service checks `Authorization: Bearer <key>` on every API call.
+
+### Working on the UI
+
+The UI is React + Tailwind in `ui/`. Its build is committed into the Python package (`src/modcascade/service/static/`),
+so running the service needs no Node. To change the UI:
+
+```bash
+cd ui && npm install
+npm run dev        # http://localhost:5173/ui/, calling a `modcascade serve` running on :8000
+npm run build      # rebuild into the package; commit the result
+```
 
 ## 4. Research workflow
 
@@ -97,7 +127,8 @@ The tests use fake tiers, so they need no models or GPU and run in about a secon
 |---|---|
 | `No config at …` | Run `modcascade setup` |
 | UI says "Wrong or missing API key" | The service was started with `MODERATION_API_KEY`: enter that key and click Connect |
-| "Load demo comments" is missing | Set `demo_replay = true` under `[service]` in your config and restart |
+| "Load demo comments" is missing | Turn on **Demo comments** on the Configuration page |
+| UI says "The UI isn't built" | `cd ui && npm install && npm run build` |
 | "Demo: … is missing" | The processed data isn't there: run `modcascade setup` |
 | Slow on CPU | Set `device = "cuda"` in the config if you have a GPU; on CPU, toxic-bert scores about 20 comments/s |
 | Port already in use | `modcascade serve --port 8001` |

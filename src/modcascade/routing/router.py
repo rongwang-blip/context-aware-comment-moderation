@@ -28,6 +28,9 @@ def route_task(
         context_sensitivity=context_sensitivity,
         escalation_score=escalation,
         route=route,
+        decision_threshold=task.decision_threshold,
+        escalation_threshold=task.escalation_threshold,
+        context_weight=getattr(policy, "weight", None),
     )
 
 
