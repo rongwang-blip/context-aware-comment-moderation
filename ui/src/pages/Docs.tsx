@@ -1,9 +1,11 @@
-import clsx from "clsx";
 import { useEffect, useId, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api } from "../api";
-import { Panel } from "../components/ui";
+import { api } from "@/api";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useTheme } from "@/lib/theme";
 
 interface DocEntry {
   name: string;
@@ -13,15 +15,15 @@ interface DocEntry {
 /** Mermaid is large, so it loads only when a page has a diagram. Strict mode: no scripts or HTML from diagram text. */
 function Mermaid({ chart }: { chart: string }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const { resolved } = useTheme();
   const [svg, setSvg] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     let cancelled = false;
     void import("mermaid").then(async ({ default: mermaid }) => {
-      const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default" });
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: resolved === "dark" ? "dark" : "neutral" });
       try {
-        const { svg } = await mermaid.render(`mermaid-${id}`, chart);
+        const { svg } = await mermaid.render(`mermaid-${id}-${resolved}`, chart);
         if (!cancelled) setSvg(svg);
       } catch (e) {
         if (!cancelled) setError(String(e));
@@ -30,8 +32,9 @@ function Mermaid({ chart }: { chart: string }) {
     return () => {
       cancelled = true;
     };
-  }, [chart, id]);
-  if (error) return <pre className="text-xs text-red-700">{error}</pre>;
+  }, [chart, id, resolved]);
+  if (error) return <pre className="text-xs text-destructive">{error}</pre>;
+  if (!svg) return <Skeleton className="not-prose my-4 h-64" />;
   // The SVG comes from mermaid in strict mode, rendering our own docs
   return <div className="not-prose my-4 overflow-x-auto" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
@@ -91,38 +94,33 @@ export default function DocsPage({ doc }: { doc: string }) {
     },
     img({ src = "", alt }) {
       const url = typeof src === "string" && !/^https?:\/\//.test(src) ? `/docs-assets/${src.replace(/^(\.\/|docs\/)/, "")}` : String(src);
-      return <img src={url} alt={alt ?? ""} className="rounded-lg border border-slate-200 dark:border-slate-700" />;
+      return <img src={url} alt={alt ?? ""} className="rounded-lg border" />;
     },
   };
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4 md:grid-cols-[200px_1fr]">
-      <nav aria-label="Documentation" className="flex flex-col gap-1 md:sticky md:top-4 md:self-start">
+    <div className="mx-auto grid max-w-6xl gap-5 md:grid-cols-[210px_1fr]">
+      <nav aria-label="Documentation" className="flex flex-col gap-1 md:sticky md:top-20 md:self-start">
+        <p className="px-3 pb-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">Documentation</p>
         {docs.map((d) => (
-          <a
-            key={d.name}
-            href={`#/docs/${d.name}`}
-            aria-current={d.name === doc ? "page" : undefined}
-            className={clsx(
-              "rounded-md px-3 py-1.5 text-sm",
-              d.name === doc ? "bg-slate-900 font-medium text-white dark:bg-slate-100 dark:text-slate-900" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800",
-            )}
-          >
-            {d.title}
-          </a>
+          <Button key={d.name} asChild variant={d.name === doc ? "secondary" : "ghost"} size="sm" className="justify-start">
+            <a href={`#/docs/${d.name}`} aria-current={d.name === doc ? "page" : undefined}>{d.title}</a>
+          </Button>
         ))}
       </nav>
-      <Panel className="min-w-0 p-6">
-        {error ? (
-          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
-        ) : page ? (
-          <article className="prose prose-slate max-w-none dark:prose-invert prose-table:text-sm prose-code:before:content-none prose-code:after:content-none">
-            <Markdown remarkPlugins={[remarkGfm]} components={components}>{page.markdown}</Markdown>
-          </article>
-        ) : (
-          <p className="text-sm text-slate-500">Loading…</p>
-        )}
-      </Panel>
+      <Card className="min-w-0">
+        <CardContent className="px-8 py-4">
+          {error ? (
+            <p className="text-sm text-destructive">{error}</p>
+          ) : page ? (
+            <article className="prose prose-neutral max-w-none dark:prose-invert prose-headings:scroll-mt-20 prose-table:text-sm prose-code:rounded prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:font-normal prose-code:before:content-none prose-code:after:content-none prose-pre:bg-muted prose-pre:text-foreground">
+              <Markdown remarkPlugins={[remarkGfm]} components={components}>{page.markdown}</Markdown>
+            </article>
+          ) : (
+            <div className="space-y-3"><Skeleton className="h-8 w-1/3" /><Skeleton className="h-4" /><Skeleton className="h-4 w-5/6" /></div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

@@ -105,8 +105,10 @@ factory = "modcascade.routing.fake_llm:create"
 
 ### Working on the UI
 
-The UI is React + Tailwind in `ui/`. Its build is committed into the Python package (`src/modcascade/service/static/`),
-so running the service needs no Node. To change the UI:
+The UI is React + Tailwind with [shadcn/ui](https://ui.shadcn.com) components (Radix, "Nova" style) in `ui/`. The
+shadcn components are copied into `ui/src/components/ui/`, so they can be edited like the rest of the code. Add more
+with `cd ui && npx shadcn@latest add <component>`. The build is committed into the Python package
+(`src/modcascade/service/static/`), so running the service needs no Node. To change the UI:
 
 ```bash
 modcascade dev                   # installs the UI's packages the first time

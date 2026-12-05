@@ -1,12 +1,22 @@
-import clsx from "clsx";
-import { BookOpen, ListChecks, Settings2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { api, apiKey } from "./api";
-import { Button, Chip, inputClass } from "./components/ui";
-import ConfigPage from "./pages/Config";
-import DocsPage from "./pages/Docs";
-import ModerationPage from "./pages/Moderation";
-import type { Info } from "./types";
+import { BookOpen, KeyRound, ListChecks, Monitor, Moon, Settings2, ShieldCheck, Sun } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { api, apiKey } from "@/api";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Toaster } from "@/components/ui/sonner";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { ThemeProvider, useTheme, type Theme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
+import ConfigPage from "@/pages/Config";
+import ModerationPage from "@/pages/Moderation";
+import type { Info } from "@/types";
+
+// The docs page brings the markdown renderer: load it only when it's opened
+const DocsPage = lazy(() => import("@/pages/Docs"));
 
 type Page = { name: "moderation" } | { name: "config" } | { name: "docs"; doc: string };
 
@@ -24,11 +34,23 @@ const nav = [
   { name: "docs", label: "Docs", href: "#/docs/usage", icon: BookOpen },
 ] as const;
 
+export type Status = { ok: boolean; text: string };
+
 export default function App() {
+  return (
+    <ThemeProvider>
+      <TooltipProvider delayDuration={200}>
+        <Shell />
+        <Toaster position="bottom-right" richColors closeButton />
+      </TooltipProvider>
+    </ThemeProvider>
+  );
+}
+
+function Shell() {
   const [page, setPage] = useState<Page>(parseHash);
   const [info, setInfo] = useState<Info | null>(null);
-  const [status, setStatus] = useState<{ ok: boolean; text: string }>({ ok: false, text: "Connecting…" });
-  const [keyInput, setKeyInput] = useState(apiKey.get());
+  const [status, setStatus] = useState<Status>({ ok: false, text: "Connecting…" });
 
   useEffect(() => {
     const onHash = () => setPage(parseHash());
@@ -40,60 +62,133 @@ export default function App() {
     try {
       setInfo(await api<Info>("/v1/info"));
       setStatus({ ok: true, text: "Connected" });
+      return true;
     } catch (e) {
       setInfo(null);
       setStatus({ ok: false, text: (e as Error).message });
+      return false;
     }
   }, []);
 
   useEffect(() => void connect(), [connect]);
 
   return (
-    <div className="min-h-screen">
-      <header className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900">
-        <h1 className="mr-2 text-base font-semibold">Moderation cascade</h1>
-        <nav className="flex gap-1" aria-label="Pages">
-          {nav.map(({ name, label, href, icon: Icon }) => (
-            <a
-              key={name}
-              href={href}
-              aria-current={page.name === name ? "page" : undefined}
-              className={clsx(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium",
-                page.name === name ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800",
-              )}
-            >
-              <Icon size={15} aria-hidden /> {label}
-            </a>
-          ))}
-        </nav>
-        <Chip>
-          <span className={clsx("h-2 w-2 rounded-full", status.ok ? "bg-emerald-500" : "bg-red-500")} />
-          {status.text}
-        </Chip>
-        {info && (
-          <Chip>{info.llm_enabled ? "LLM tier on" : "LLM tier off: escalations go to review"}</Chip>
-        )}
-        <span className="flex-1" />
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            apiKey.set(keyInput);
-            void connect();
-          }}
-        >
-          <label className="sr-only" htmlFor="key">API key</label>
-          <input id="key" type="password" autoComplete="off" placeholder="API key (if required)" value={keyInput} onChange={(e) => setKeyInput(e.target.value)} className={clsx(inputClass, "w-52")} />
-          <Button type="submit" variant="primary">Connect</Button>
-        </form>
+    <div className="min-h-screen bg-muted/40">
+      <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/70">
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-4 px-5">
+          <a href="#/moderation" className="flex items-center gap-2 font-semibold">
+            <span className="grid size-7 place-items-center rounded-md bg-primary text-primary-foreground">
+              <ShieldCheck className="size-4" aria-hidden />
+            </span>
+            <span className="hidden sm:inline">Moderation cascade</span>
+          </a>
+          <nav className="flex items-center gap-1" aria-label="Pages">
+            {nav.map(({ name, label, href, icon: Icon }) => (
+              <Button key={name} asChild variant={page.name === name ? "secondary" : "ghost"} size="sm">
+                <a href={href} aria-current={page.name === name ? "page" : undefined}>
+                  <Icon aria-hidden /> <span className="hidden md:inline">{label}</span>
+                </a>
+              </Button>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-2">
+            <StatusBadge status={status} info={info} />
+            <ApiKeyButton onSave={async () => {
+              if (await connect()) toast.success("Connected");
+            }} />
+            <ThemeButton />
+          </div>
+        </div>
       </header>
 
-      <main className="p-5">
+      <main className="mx-auto max-w-[1600px] p-5">
         {page.name === "moderation" && <ModerationPage info={info} onStatus={setStatus} />}
         {page.name === "config" && <ConfigPage connected={status.ok} onApplied={connect} />}
-        {page.name === "docs" && <DocsPage doc={page.doc} />}
+        {page.name === "docs" && (
+          <Suspense fallback={<p className="p-10 text-center text-sm text-muted-foreground">Loading…</p>}>
+            <DocsPage doc={page.doc} />
+          </Suspense>
+        )}
       </main>
     </div>
+  );
+}
+
+function StatusBadge({ status, info }: { status: Status; info: Info | null }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge variant="outline" className="h-7 gap-1.5 px-2.5" tabIndex={0}>
+          <span className={cn("size-2 rounded-full", status.ok ? "bg-allow" : "bg-remove")} aria-hidden />
+          {status.text}
+          {info && <span className="hidden text-muted-foreground lg:inline">· LLM {info.llm_enabled ? "on" : "off"}</span>}
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-sm">
+        {info ? (
+          <div className="space-y-1 text-xs">
+            <p>{info.llm_enabled ? "LLM tier on" : "LLM tier off: escalated comments go to human review"}</p>
+            <p>Routing: {info.routing.policy.replaceAll("_", " ")}{info.routing.context_weight ? ` (w = ${info.routing.context_weight})` : ""}</p>
+            {Object.entries(info.versions).map(([k, v]) => <p key={k} className="font-mono opacity-80">{k}: {v}</p>)}
+          </div>
+        ) : (
+          "Not connected to the moderation service"
+        )}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function ApiKeyButton({ onSave }: { onSave: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState(apiKey.get());
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label="API key">
+          <KeyRound />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80">
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            apiKey.set(key);
+            setOpen(false);
+            onSave();
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor="api-key">API key</Label>
+            <p className="text-xs text-muted-foreground">Only if the service was started with MODERATION_API_KEY. Kept for this browser tab.</p>
+          </div>
+          <Input id="api-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+          <Button type="submit" size="sm">Connect</Button>
+        </form>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+const themes: { value: Theme; icon: typeof Sun; label: string }[] = [
+  { value: "light", icon: Sun, label: "Light" },
+  { value: "dark", icon: Moon, label: "Dark" },
+  { value: "system", icon: Monitor, label: "System" },
+];
+
+function ThemeButton() {
+  const { theme, setTheme } = useTheme();
+  const current = themes.find((t) => t.value === theme) ?? themes[2];
+  const next = themes[(themes.indexOf(current) + 1) % themes.length];
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`Theme: ${current.label}. Switch to ${next.label}`} onClick={() => setTheme(next.value)}>
+          <current.icon />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>Theme: {current.label}</TooltipContent>
+    </Tooltip>
   );
 }

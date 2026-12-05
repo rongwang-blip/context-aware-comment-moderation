@@ -254,3 +254,6 @@ integrations/
 
 # Local service config (copy config/moderation.example.toml)
 config/moderation.toml
+
+# The UI's own lib/ (shadcn utils, theme), not a Python build folder
+!ui/src/lib/
