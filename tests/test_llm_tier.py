@@ -86,11 +86,139 @@ def test_vllm_tier_plumbing(monkeypatch):
     assert results[0].verdict.prompt_tokens == 321 and results[0].verdict.model == "gpt-oss"
 
 
-def test_unwritten_prompt_sends_escalations_to_review():
-    """Until prompts.py is filled in, turning the tier on is safe: every escalated comment goes to review."""
+@pytest.mark.parametrize(
+    "scenario, probability, expected_action, expected_tier",
+    [
+        ("toxic", 0.95, Action.REMOVE, Tier.LLM),
+        ("non_toxic", 0.05, Action.ALLOW, Tier.LLM),
+        ("uncertain", 0.45, Action.REVIEW, Tier.HUMAN),
+        ("missing_probability", 0.95, Action.REVIEW, Tier.HUMAN),
+        ("invalid_label", 0.95, Action.REVIEW, Tier.HUMAN),
+        ("connection_failure", 0.95, Action.REVIEW, Tier.HUMAN),
+    ],
+)
+async def test_implemented_llm_in_cascade(
+    scenario, probability, expected_action, expected_tier
+):
+    import math
     import llm.tier as tier_module
 
-    tier = tier_module.create(settings(enabled=True, factory="llm.tier:create"))
-    with pytest.raises(NotImplementedError):
-        asyncio.run(tier.judge(ModerationRequest(comment_id="1", text="hmm"), settings().tasks[0]))
-    asyncio.run(tier.aclose())
+    seen = []
+
+    def mock_api(request):
+        seen.append(json.loads(request.content))
+
+        if scenario == "connection_failure":
+            raise httpx.ConnectError(
+                "Simulated failure", request=request
+            )
+
+        p = probability
+        label = "1" if p >= 0.5 else "0"
+
+        logprobs = {
+            "content": [{
+                "token": label,
+                "logprob": math.log(max(p, 1 - p)),
+                "top_logprobs": [
+                    {"token": "0", "logprob": math.log(1 - p)},
+                    {"token": "1", "logprob": math.log(p)},
+                ],
+            }]
+        }
+
+        if scenario == "missing_probability":
+            logprobs = None
+
+        if scenario == "invalid_label":
+            label = "invalid"
+
+        return httpx.Response(200, json={
+            "choices": [{
+                "message": {"content": label},
+                "logprobs": logprobs,
+            }],
+            "usage": {
+                "prompt_tokens": 63,
+                "completion_tokens": 1,
+            },
+        })
+
+    tier = tier_module.create(settings(
+        enabled=True,
+        factory="llm.tier:create",
+        options={
+            "base_url": "http://mock-llm/v1",
+            "model": "mock-model",
+            "context": "parent",
+            "max_tokens": 1,
+            "require_label_probabilities": True,
+        },
+    ))
+
+    await tier.http.aclose()
+
+    tier.http = httpx.AsyncClient(
+        base_url="http://mock-llm/v1",
+        transport=httpx.MockTransport(mock_api),
+    )
+
+    policy = (
+        Path(__file__).resolve().parents[1]
+        / "llm" / "policies" / "toxicity-pilot.md"
+    )
+
+    original_judge = tier.judge
+
+    async def judge_with_policy(request, task):
+        return await original_judge(
+            request,
+            task.model_copy(update={"llm_policy": policy}),
+        )
+
+    tier.judge = judge_with_policy
+
+    fast = FakeFast({"hmm": (0.5, None)})
+
+    try:
+        result = await make_pipeline(fast, tier).moderate_one(
+            ModerationRequest(
+                comment_id="test-1",
+                text="hmm",
+                parent_text="Synthetic parent comment.",
+            )
+        )
+
+        assert (result.action, result.decided_by) == (
+            expected_action, expected_tier
+        )
+
+        assert len(seen) == 1
+
+        assert seen[0]["messages"] == [
+            {
+                "role": "system",
+                "content": policy.read_text(encoding="utf-8"),
+            },
+            {
+                "role": "user",
+                "content": (
+                    "Parent comment: Synthetic parent comment.\n"
+                    "Target comment: hmm"
+                ),
+            },
+        ]
+
+        if scenario in (
+            "missing_probability",
+            "invalid_label",
+            "connection_failure",
+        ):
+            assert result.llm[0].error
+        else:
+            assert result.llm[0].prompt_tokens == 63
+            assert result.llm[0].completion_tokens == 1
+            assert result.llm[0].p_violation == pytest.approx(probability)
+
+    finally:
+        await tier.aclose()

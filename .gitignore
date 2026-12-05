@@ -254,3 +254,10 @@ integrations/
 
 # Local service config (copy config/moderation.example.toml)
 config/moderation.toml
+
+# Local experiment logs
+/*.txt
+
+# Local API credentials and scratch tests
+/llm/.env
+/llm/test_api.py
