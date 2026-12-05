@@ -88,6 +88,10 @@ would send it, and its label only scores the decision afterwards. Runs don't add
 | Decisions vs. gold, by tier, context flips | a confusion matrix, each tier's accuracy, and the context-flip subset |
 | Comments | errors, false removals, missed, review, escalated or context flips; open one to see its path |
 
+Every figure comes with a **95% bootstrap confidence interval**, from 1,000 resamples of the comments. Read them: each
+split has only about 25 toxic comments, so one comment moves recall by about 4 points. The cascade's gain over the fast
+tier alone uses a paired interval, and the page labels it "real gain" when the interval excludes zero.
+
 Each run records the configuration revision it ran under. So you can change a threshold on the Configuration page,
 run again, and compare the runs. Tune on **validation**, and run **test** once for the report.
 

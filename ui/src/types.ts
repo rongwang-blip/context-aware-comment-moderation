@@ -132,6 +132,14 @@ export interface EvalMetrics {
   tiers: Record<Tier, TierRow>;
   flips: { n: number; toxic?: number; macro_f1_fast_only?: number; macro_f1_oracle?: number; escalated?: number };
   latency_ms_median: number;
+  // Bootstrap intervals; absent on runs made before they existed
+  ci?: Partial<Record<
+    "macro_f1_oracle" | "macro_f1_fast_only" | "macro_f1_gain" | "auto_accuracy" | "escalation_rate" |
+    "fast_errors_escalated" | "context_errors_escalated" | "flips_macro_f1_oracle" | "flips_macro_f1_fast_only",
+    [number, number] | null
+  >>;
+  ci_level?: number;
+  bootstrap_resamples?: number;
 }
 
 export interface EvalRun {

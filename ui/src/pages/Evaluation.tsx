@@ -18,6 +18,12 @@ import type { Action, EvalItem, EvalMetrics, EvalRun, Info, Tier } from "@/types
 
 const pct = (x: number | null | undefined, digits = 1) => (x == null ? "–" : `${(100 * x).toFixed(digits)}%`);
 
+/** "0.612–0.801" or "61.2–80.1%" for a confidence interval; "" when the run has none. */
+function range(bounds: [number, number] | null | undefined, asPct = false) {
+  if (!bounds) return "";
+  return asPct ? `${(100 * bounds[0]).toFixed(1)}–${pct(bounds[1])}` : `${fmt(bounds[0], 3)}–${fmt(bounds[1], 3)}`;
+}
+
 const kinds = [
   { value: "errors", label: "Errors" },
   { value: "false_remove", label: "False removals" },
@@ -184,8 +190,14 @@ export default function EvaluationPage({ info }: { info: Info | null }) {
                       <TableCell className="text-right tabular-nums">{m ? pct(m.escalation_rate) : "–"}</TableCell>
                       <TableCell className="text-right tabular-nums">{m ? pct(m.review_rate) : "–"}</TableCell>
                       <TableCell className="text-right tabular-nums">{m ? pct(m.auto.accuracy) : "–"}</TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">{m ? fmt(m.macro_f1_fast_only, 3) : "–"}</TableCell>
-                      <TableCell className="text-right font-mono font-semibold tabular-nums">{m ? fmt(m.macro_f1_oracle, 3) : "–"}</TableCell>
+                      <TableCell className="text-right font-mono tabular-nums">
+                        {m ? fmt(m.macro_f1_fast_only, 3) : "–"}
+                        {m?.ci?.macro_f1_fast_only && <span className="block text-[11px] text-muted-foreground">{range(m.ci.macro_f1_fast_only)}</span>}
+                      </TableCell>
+                      <TableCell className="text-right font-mono tabular-nums">
+                        <span className="font-semibold">{m ? fmt(m.macro_f1_oracle, 3) : "–"}</span>
+                        {m?.ci?.macro_f1_oracle && <span className="block text-[11px] text-muted-foreground">{range(m.ci.macro_f1_oracle)}</span>}
+                      </TableCell>
                       <TableCell className="w-10">
                         <Button variant="ghost" size="icon-xs" aria-label="Delete run" onClick={(e) => { e.stopPropagation(); void remove(r.id); }}>
                           <Trash2 />
@@ -205,7 +217,7 @@ export default function EvaluationPage({ info }: { info: Info | null }) {
   );
 }
 
-function Kpi({ label, value, sub, hint }: { label: string; value: string; sub?: string; hint: string }) {
+function Kpi({ label, value, sub, ci, hint, children }: { label: string; value: string; sub?: string; ci?: string; hint: string; children?: React.ReactNode }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -213,7 +225,9 @@ function Kpi({ label, value, sub, hint }: { label: string; value: string; sub?: 
           <CardContent className="px-4">
             <p className="text-xs text-muted-foreground">{label}</p>
             <p className="text-2xl font-semibold tabular-nums">{value}</p>
+            {ci && <p className="font-mono text-[11px] text-muted-foreground tabular-nums">95% CI {ci}</p>}
             {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
+            {children}
           </CardContent>
         </Card>
       </TooltipTrigger>
@@ -225,22 +239,33 @@ function Kpi({ label, value, sub, hint }: { label: string; value: string; sub?: 
 function RunResults({ run, metrics: m, info }: { run: EvalRun; metrics: EvalMetrics; info: Info | null }) {
   const tiers: Tier[] = ["fast", "llm", "human", "rule"];
   const delta = m.macro_f1_oracle - m.macro_f1_fast_only;
+  const ci = m.ci ?? {};
+  const gain = ci.macro_f1_gain;
   return (
     <>
       <div className="flex items-baseline gap-2">
         <h2 className="text-lg font-semibold">Results: {run.split}</h2>
-        <span className="text-sm text-muted-foreground">{m.n} comments, {m.toxic} toxic · configuration <span className="font-mono">{run.revision}</span></span>
+        <span className="text-sm text-muted-foreground">
+          {m.n} comments, {m.toxic} toxic · configuration <span className="font-mono">{run.revision}</span>
+          {m.ci ? ` · intervals: ${Math.round(100 * (m.ci_level ?? 0.95))}% bootstrap over ${m.bootstrap_resamples} resamples` : " · rerun for confidence intervals"}
+        </span>
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Kpi label="Sent to the LLM" value={pct(m.escalation_rate)} sub={`${m.escalated} comments · ${m.llm_calls} LLM calls`}
+        <Kpi label="Sent to the LLM" value={pct(m.escalation_rate)} ci={range(ci.escalation_rate, true)} sub={`${m.escalated} comments · ${m.llm_calls} LLM calls`}
           hint="Comments the router escalated past the fast tier. With the LLM tier off they go to review." />
-        <Kpi label="Sent to human review" value={pct(m.review_rate)} sub={`${m.review} comments`}
+        <Kpi label="Sent to human review" value={pct(m.review_rate)} sub={`${m.review} comments · ${m.toxic} toxic in the split`}
           hint="Escalated comments the LLM was unsure of, or couldn't answer." />
-        <Kpi label="Auto-decided accuracy" value={pct(m.auto.accuracy)} sub={`coverage ${pct(m.auto.coverage)} · macro-F1 ${fmt(m.auto.macro_f1, 3)}`}
+        <Kpi label="Auto-decided accuracy" value={pct(m.auto.accuracy)} ci={range(ci.auto_accuracy, true)} sub={`coverage ${pct(m.auto.coverage)} · macro-F1 ${fmt(m.auto.macro_f1, 3)}`}
           hint="Accuracy on the comments the system decided itself (allowed or removed)." />
-        <Kpi label="Macro-F1" value={fmt(m.macro_f1_oracle, 3)} sub={`fast tier alone ${fmt(m.macro_f1_fast_only, 3)} (${delta >= 0 ? "+" : ""}${fmt(delta, 3)})`}
-          hint="The cascade, with review decisions given the gold label (idealized moderators: an upper bound), vs. the fast tier deciding everything." />
-        <Kpi label="Fast-tier errors escalated" value={pct(m.fast_errors_escalated)} sub={`${m.fast_errors} errors · context flips ${pct(m.context_errors_escalated)}`}
+        <Kpi label="Macro-F1" value={fmt(m.macro_f1_oracle, 3)} ci={range(ci.macro_f1_oracle)} sub={`fast tier alone ${fmt(m.macro_f1_fast_only, 3)} · gain ${delta >= 0 ? "+" : ""}${fmt(delta, 3)}`}
+          hint="The cascade, with review decisions given the gold label (idealized moderators: an upper bound), vs. the fast tier deciding everything. The gain's interval is paired: both scored on the same resamples.">
+          {gain && (
+            <Badge variant="outline" className={cn("mt-1.5", gain[0] > 0 ? "border-allow/40 text-allow" : "border-review/40 text-review")}>
+              {gain[0] > 0 ? "real gain" : "within noise"} · {range(gain)}
+            </Badge>
+          )}
+        </Kpi>
+        <Kpi label="Fast-tier errors escalated" value={pct(m.fast_errors_escalated)} ci={range(ci.fast_errors_escalated, true)} sub={`${m.fast_errors} errors · context flips ${pct(m.context_errors_escalated)} (${range(ci.context_errors_escalated, true) || "–"})`}
           hint="Of the comments the fast tier alone would get wrong, the share the router sent on. The context-flip share is RQ2's measure." />
       </div>
 
@@ -289,8 +314,10 @@ function RunResults({ run, metrics: m, info }: { run: EvalRun; metrics: EvalMetr
               <dl className="grid grid-cols-2 gap-y-3 text-sm">
                 <dt className="text-muted-foreground">Comments</dt><dd className="text-right tabular-nums">{m.flips.n} ({m.flips.toxic} toxic)</dd>
                 <dt className="text-muted-foreground">Escalated</dt><dd className="text-right tabular-nums">{pct(m.flips.escalated)}</dd>
-                <dt className="text-muted-foreground">Macro-F1, fast alone</dt><dd className="text-right font-mono tabular-nums">{fmt(m.flips.macro_f1_fast_only, 3)}</dd>
-                <dt className="text-muted-foreground">Macro-F1, cascade</dt><dd className="text-right font-mono font-semibold tabular-nums">{fmt(m.flips.macro_f1_oracle, 3)}</dd>
+                <dt className="text-muted-foreground">Macro-F1, fast alone</dt>
+                <dd className="text-right font-mono tabular-nums">{fmt(m.flips.macro_f1_fast_only, 3)} <span className="text-xs text-muted-foreground">{range(ci.flips_macro_f1_fast_only)}</span></dd>
+                <dt className="text-muted-foreground">Macro-F1, cascade</dt>
+                <dd className="text-right font-mono font-semibold tabular-nums">{fmt(m.flips.macro_f1_oracle, 3)} <span className="text-xs font-normal text-muted-foreground">{range(ci.flips_macro_f1_oracle)}</span></dd>
               </dl>
             ) : (
               <p className="text-sm text-muted-foreground">None in this split.</p>

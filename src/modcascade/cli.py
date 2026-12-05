@@ -247,14 +247,24 @@ def evaluate(args: argparse.Namespace) -> None:
 
     run_id, m = asyncio.run(run())
     pct = lambda x: "–" if x is None else f"{100 * x:.1f}%"  # noqa: E731
+
+    def ci(key: str, as_pct: bool = False) -> str:
+        bounds = m["ci"].get(key)
+        if not bounds:
+            return ""
+        return "[" + "–".join(pct(b) if as_pct else f"{b:.3f}" for b in bounds) + "]"
+
     print(f"""
 comments            {m['n']} ({m['toxic']} toxic)
 sent to the LLM     {m['escalated']} ({pct(m['escalation_rate'])}), {m['llm_calls']} LLM calls
 sent to review      {m['review']} ({pct(m['review_rate'])})
 decided by          {m['decided_by']}
 auto-decided        coverage {pct(m['auto']['coverage'])}, accuracy {pct(m['auto']['accuracy'])}, macro-F1 {m['auto']['macro_f1'] or 0:.3f}
-macro-F1            fast tier alone {m['macro_f1_fast_only']:.3f} · cascade + oracle review {m['macro_f1_oracle']:.3f}
-fast-tier errors    {m['fast_errors']}, escalated {pct(m['fast_errors_escalated'])} (context-flip ones {pct(m['context_errors_escalated'])})
+macro-F1            fast tier alone {m['macro_f1_fast_only']:.3f} {ci('macro_f1_fast_only')} · cascade + oracle review {m['macro_f1_oracle']:.3f} {ci('macro_f1_oracle')}
+gain over fast tier {m['macro_f1_oracle'] - m['macro_f1_fast_only']:+.3f} {ci('macro_f1_gain')}
+fast-tier errors    {m['fast_errors']}, escalated {pct(m['fast_errors_escalated'])} {ci('fast_errors_escalated', True)} (context-flip ones {pct(m['context_errors_escalated'])} {ci('context_errors_escalated', True)})
+
+[…] = {m['ci_level']:.0%} bootstrap intervals ({m['bootstrap_resamples']} resamples of the comments)
 """)
     out = schema.RESULTS_DIR / "evaluation" / f"{args.split}-{run_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)

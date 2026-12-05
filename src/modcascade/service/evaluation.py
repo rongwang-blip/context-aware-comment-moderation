@@ -32,6 +32,8 @@ from modcascade.eval.metrics import captured, macro_f1
 logger = logging.getLogger(__name__)
 
 BATCH = 64
+BOOTSTRAP = 1000  # resamples for the confidence intervals
+CI_LEVEL = 0.95
 
 
 # ── Scoring ────────────────────────────────────────────────────────────────────
@@ -71,6 +73,60 @@ class Scored:
 
 def _rate(n: int, total: int) -> float | None:
     return n / total if total else None
+
+
+def _macro_f1_rows(gold: np.ndarray, pred: np.ndarray) -> np.ndarray:
+    """Macro-F1 of each row of (resamples, n) label arrays, as eval.metrics.macro_f1 computes it for one."""
+    def f1(positive: int) -> np.ndarray:
+        g, p = gold == positive, pred == positive
+        tp, fp, fn = (g & p).sum(1), (~g & p).sum(1), (g & ~p).sum(1)
+        denominator = 2 * tp + fp + fn
+        return np.where(denominator > 0, 2 * tp / np.maximum(denominator, 1), 1.0)
+
+    return (f1(1) + f1(0)) / 2
+
+
+def bootstrap_intervals(
+    gold: np.ndarray, oracle: np.ndarray, fast_only: np.ndarray, auto: np.ndarray, pred_auto: np.ndarray,
+    escalated: np.ndarray, flip: np.ndarray, resamples: int = BOOTSTRAP, seed: int = 0,
+) -> dict[str, list[float] | None]:
+    """Percentile bootstrap intervals: resample comments with replacement and recompute each metric.
+
+    The cascade-vs-fast-tier gain is paired (both scored on the same resample), so its interval says whether the
+    improvement is more than resampling noise. With few toxic comments the intervals are wide: that's the point.
+    """
+    rng = np.random.default_rng(seed)
+    n = len(gold)
+    idx = rng.integers(0, n, size=(resamples, n))
+    g, o, f = gold[idx], oracle[idx], fast_only[idx]
+    lo, hi = (1 - CI_LEVEL) / 2 * 100, (1 + CI_LEVEL) / 2 * 100
+
+    def interval(values: np.ndarray) -> list[float] | None:
+        values = values[~np.isnan(values)]
+        return [float(np.percentile(values, lo)), float(np.percentile(values, hi))] if len(values) else None
+
+    def share(hits: np.ndarray, among: np.ndarray) -> np.ndarray:
+        counts = among.sum(1)
+        return np.where(counts > 0, (hits & among).sum(1) / np.maximum(counts, 1), np.nan)
+
+    f1_oracle, f1_fast = _macro_f1_rows(g, o), _macro_f1_rows(g, f)
+    a = auto[idx]
+    fast_errors = f != g
+    out = {
+        "macro_f1_oracle": interval(f1_oracle),
+        "macro_f1_fast_only": interval(f1_fast),
+        "macro_f1_gain": interval(f1_oracle - f1_fast),
+        "auto_accuracy": interval(share(pred_auto[idx] == g, a)),
+        "escalation_rate": interval(escalated[idx].mean(1)),
+        "fast_errors_escalated": interval(share(escalated[idx], fast_errors)),
+        "context_errors_escalated": interval(share(escalated[idx], fast_errors & flip[idx])),
+    }
+    if flip.any():
+        fi = np.flatnonzero(flip)
+        fidx = fi[rng.integers(0, len(fi), size=(resamples, len(fi)))]
+        out["flips_macro_f1_oracle"] = interval(_macro_f1_rows(gold[fidx], oracle[fidx]))
+        out["flips_macro_f1_fast_only"] = interval(_macro_f1_rows(gold[fidx], fast_only[fidx]))
+    return out
 
 
 def compute_metrics(items: Sequence[Scored]) -> dict:
@@ -142,6 +198,10 @@ def compute_metrics(items: Sequence[Scored]) -> dict:
         "tiers": {tier: tier_row(tier) for tier in ("fast", "llm", "human", "rule")},
         "flips": subset(flip),
         "latency_ms_median": float(np.median([i.decision.latency_ms for i in items])),
+        # 95% percentile-bootstrap intervals; with few toxic comments, read every number above with these
+        "ci": bootstrap_intervals(gold, oracle, fast_only, auto, pred_auto, escalated, flip),
+        "ci_level": CI_LEVEL,
+        "bootstrap_resamples": BOOTSTRAP,
     }
 
 

@@ -39,6 +39,31 @@ def test_metrics():
     assert [i.error for i in items] == ["", "", "false_remove", "", "missed"]
 
 
+def test_confidence_intervals():
+    import numpy as np
+
+    from modcascade.service.evaluation import Scored as S
+
+    rng = np.random.default_rng(0)
+    items = []
+    for _ in range(400):
+        gold = int(rng.random() < 0.2)
+        p = float(np.clip(rng.normal(0.75 if gold else 0.2, 0.2), 0.01, 0.99))
+        escalate = 0.35 < p < 0.65
+        action = Action.REVIEW if escalate else (Action.REMOVE if p >= 0.5 else Action.ALLOW)
+        tier = Tier.HUMAN if escalate else Tier.FAST
+        items.append(S(gold, bool(rng.random() < 0.1), decision(action, tier, p, Route.ESCALATE if escalate else Route.ALLOW)))
+    m = compute_metrics(items)
+    ci = m["ci"]
+    assert m["ci_level"] == 0.95 and m["bootstrap_resamples"] == 1000
+    for key, point in [("macro_f1_oracle", m["macro_f1_oracle"]), ("macro_f1_fast_only", m["macro_f1_fast_only"]),
+                       ("escalation_rate", m["escalation_rate"]), ("auto_accuracy", m["auto"]["accuracy"])]:
+        lo, hi = ci[key]
+        assert lo <= point <= hi and hi - lo < 0.3, key
+    assert ci["macro_f1_gain"][0] > 0  # review fixes every escalated error here: a real gain
+    assert compute_metrics(items)["ci"] == ci  # seeded: the same run gives the same intervals
+
+
 def test_store_roundtrip_and_filters(tmp_path):
     from modcascade.common.contract import ModerationRequest
 
