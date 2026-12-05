@@ -1,0 +1,1 @@
+Classify the target comment as toxic or non-toxic. Use the parent comment when provided, but classify only the target comment. Return only 0 for non-toxic or 1 for toxic.

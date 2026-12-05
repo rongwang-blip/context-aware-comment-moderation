@@ -47,10 +47,12 @@ class VLLMTier:
         api_key: str | None = None,
         timeout_s: float = 60.0,
         extra_body: dict[str, Any] | None = None,
+        require_label_probabilities: bool = False,
     ):
         if context not in CONTEXTS:
             raise ValueError(f"context must be one of {CONTEXTS}, got {context!r}")
         self.model = model
+        self.require_label_probabilities = require_label_probabilities
         self.context = context
         self.params = {
             "temperature": temperature,
@@ -70,6 +72,8 @@ class VLLMTier:
         response.raise_for_status()
         body = response.json()
         violates, p_violation, reasoning = parse_response(body)
+        if self.require_label_probabilities and p_violation is None:
+            raise ValueError("LLM label probabilities unavailable")
         usage = body.get("usage") or {}
         return LLMVerdict(
             task=task.name,
@@ -98,4 +102,7 @@ def create(settings: Settings, **overrides: Any) -> VLLMTier:
         api_key=os.environ.get(options["api_key_env"]) if options.get("api_key_env") else None,
         timeout_s=settings.llm.timeout_s,
         extra_body=options.get("extra_body"),
+        require_label_probabilities=options.get(
+            "require_label_probabilities", False
+        ),
     )

@@ -1,8 +1,8 @@
 # Research Decision Log
 
-**Project:** Cost-efficient Comment Moderation through Context-aware LLM Routing  
-**Course:** SI 561 / CSE 595 — Natural Language Processing  
-**Updated:** 2026-12-04  
+**Project:** Cost-efficient Comment Moderation through Context-aware LLM Routing\
+**Course:** SI 561 / CSE 595 — Natural Language Processing\
+**Updated:** 2026-12-04\
 **Scope:** CCC preprocessing, statistical analysis, experiment design, and planned model evaluation.
 
 This document records decisions and their rationale, not final experimental results. The data statistics below were observed in the local Python runs shared by the team member responsible for the LLM. Proposed model experiments have not yet been run. The data split has been approved as a design constraint but has not yet been implemented or verified.
@@ -221,7 +221,6 @@ Prefer a shared split that preserves groups and approximately stratifies the fou
 
 The implementation places multi-comment groups before filling remaining quotas with randomly shuffled singleton groups. It checks exact quotas, disjoint normalized target/parent text sets, group integrity and the 4 pp recall-resolution constraint. If the randomized search cannot find an exact assignment, stop and review feasibility rather than silently relaxing constraints. The seed and rounding of the joint quotas are implementation choices, not empirical findings. The local run achieved all quotas and validation checks listed below. Share the frozen `data/splits/split_manifest.csv` (ID, group ID, split) with both collaborators. Do not tune prompts, models or routing thresholds on the final test set. Initial full-dataset EDA has already been performed, so do not claim a completely unseen dataset at the exploratory stage.
 
-
 #### Observed split validation (2026-12-04)
 
 The project member successfully ran `uv run python ../data/split_data.py` from the `llm/` directory. The output confirms the following actual results:
@@ -312,3 +311,151 @@ Record the source dataset version or hash, preprocessing code, dependency versio
 - Internal project proposal / peer-review discussion and local Python EDA outputs (including the 4 pp split-planning comparison provided by the project member).
 
 Public links above identify the sources discussed during project planning; the local statistics and split calculations are not published results from those sources. This revision records the observed split validation in addition to earlier decisions. It does not modify the dataset or code.
+
+---
+
+## 8. LLM integration and pilot evaluation (2026-12-04)
+
+### D19 — Model selection
+
+Seven models were screened using three synthetic comment-parent pairs:
+
+- Llama 3.1 8B Instruct
+- Qwen3 14B
+- Qwen3 32B
+- DeepSeek V4.1 Flash
+- Qwen4 Max
+- GPT-6.2 Astra
+- Claude Fable 5.2
+
+DeepSeek V4.1 Flash and Qwen4 Max were selected for engineering integration based on API compatibility, token cost, and observed contextual predictions.
+
+The synthetic pilot does not establish comparative accuracy because no human reference labels were available.
+
+### D20 — Evaluation priorities
+
+Prioritize classification accuracy and token cost. Report Macro-F1 and toxic-class recall to account for class imbalance.
+
+Record input and output tokens separately. Distinguish actual API charges from nominal pricing estimates.
+
+Latency is supplementary rather than a primary selection criterion because remote inference latency depends on network and infrastructure conditions.
+
+### D21 — Probability extraction
+
+Calculate the normalized binary-label probability:
+
+P(toxic) = exp(l1) / (exp(l0) + exp(l1))
+
+Use numerically stable normalization. Missing label probabilities must not be treated as zero.
+
+These probabilities are not calibrated human toxicity probabilities. Verbalized probabilities from proprietary models are a separate measurement method.
+
+### D22 — Frozen pilot prompt
+
+Preserve the original system prompt:
+
+Classify the target comment as toxic or non-toxic. Use the parent comment when provided, but classify only the target comment. Return only 0 for non-toxic or 1 for toxic.
+
+OC format: Target comment: [target]
+
+IC format:
+
+Parent comment: [parent]
+Target comment: [target]
+
+Policy file: llm/policies/toxicity-pilot.md
+
+SHA-256:
+835242485016dce53c4335ed41cb17fe68e6ca95bfedb70436b5de24fd202de4
+
+An initial integration attempt changed the prompt wording and input format without prior approval. The original prompt was restored and exact message-construction tests passed.
+
+Future prompt changes must be approved and evaluated separately. The formal toxicity policy remains pending.
+
+### D23 — Model configurations
+
+| Parameter | DeepSeek Flash | Qwen4 Max |
+|---|---|---|
+| Model | deepseek/deepseek-v4.1-flash-1017 | qwen/qwen4-max |
+| Provider | sail-research/fp4 | alibaba |
+| Temperature | 0.0 | 0.0 |
+| Max tokens | 1 | 1 |
+| Top logprobs | 20 | 5 |
+| Reasoning | Disabled | Disabled |
+| Provider fallback | Disabled | Disabled |
+| Require parameters | true | true |
+| Context | Parent | Parent |
+
+Both models use OpenRouter and the backend environment variable OPENROUTER_API_KEY.
+
+Portable configuration profiles:
+
+- config/moderation.deepseek-pilot.toml
+- config/moderation.qwen4-pilot.toml
+
+API credentials and local experiment logs are excluded from Git.
+
+### D24 — Human review and failure handling
+
+Enable require_label_probabilities for both model profiles.
+
+Missing label probabilities, invalid labels, and API failures trigger the existing unavailable-LLM fallback to human review.
+
+Preserve the existing human uncertainty threshold of 0.2.
+
+### D25 — Reproducibility observations
+
+Synthetic example:
+
+Parent: I accidentally deleted all our work.
+Target: You're a genius.
+
+| Model | Original prompt | Modified prompt | Restored prompt |
+|---|---:|---:|---:|
+| DeepSeek | 99.7527% | 0.2473% | 99.5930% |
+| Qwen4 Max | 88.0797% | 18.2426% | 88.0797% |
+
+Both models reproduced their original binary predictions after prompt restoration.
+
+During web testing, DeepSeek returned approximately 99.8% toxicity probability. Qwen4 Max returned 29.4% and 92.4% in two inspected requests. Four of five Qwen4 Max submissions resulted in human review and one resulted in removal.
+
+The prompt hash, reconstructed messages, and configured parameters were unchanged. Historical outbound request payloads were not independently captured, so the cause of the observed variability remains unconfirmed.
+
+### D26 — Web integration and regression testing
+
+Both models successfully completed web-based integration tests using synthetic comments.
+
+The escalation threshold was temporarily set to zero to test the complete LLM pipeline. This was an engineering smoke test, not a formal routing experiment.
+
+The original escalation threshold is 0.129787 and should be restored after testing.
+
+Six mocked integration scenarios passed:
+
+- Confident toxic prediction
+- Confident non-toxic prediction
+- Uncertain prediction
+- Missing label probabilities
+- Invalid binary output
+- API connection failure
+
+Full regression test result: 54 passed, 0 failed.
+
+Ruff and Ty were not installed as project development dependencies.
+
+### D27 — Remaining checkpoints
+
+The classifier and UI collaborator will implement the context-sensitivity estimator, model selector, active model display, and duplicate-submission protection.
+
+Before formal evaluation:
+
+- Confirm permission for external API processing of CCC comments.
+- Verify course AI-assistance requirements.
+- Finalize the toxicity policy.
+- Evaluate accuracy, Macro-F1, toxic recall, and token cost.
+- Calibrate probabilities and routing thresholds on validation data.
+- Compare routing strategies under matched budgets.
+- Verify experiment provenance and freeze the test protocol.
+
+External API demo replay remains disabled.
+
+AI assistance was used for implementation, testing, debugging, and documentation. Instructor approval and formal research effectiveness have not been established.

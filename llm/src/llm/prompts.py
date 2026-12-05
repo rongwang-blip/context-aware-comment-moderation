@@ -1,52 +1,108 @@
-"""Prompts and output parsing for the LLM tier: the research decisions (decision log D13). Owner: Member A.
-
-Both the live tier (tier.py) and the offline runs (run.py) use these two functions, so the experiments measure exactly
-what the service does.
-"""
+"""Prompt construction and response parsing for the LLM tier."""
 
 from __future__ import annotations
 
+import math
 from typing import Any, Literal
 
 from modcascade.common.contract import ModerationRequest
 
-# How much conversational context the model sees (RQ3). CCC has parents only; "thread" also uses the thread title
-# and prior comments where a dataset has them.
 Context = Literal["comment", "parent", "thread"]
 CONTEXTS: tuple[Context, ...] = ("comment", "parent", "thread")
 
 
-def build_messages(policy: str, request: ModerationRequest, context: Context) -> list[dict[str, str]]:
-    """The chat messages for one comment, in the OpenAI format vLLM serves:
-    [{"role": "system", "content": ...}, {"role": "user", "content": ...}].
+def build_messages(
+    policy: str,
+    request: ModerationRequest,
+    context: Context,
+) -> list[dict[str, str]]:
+    """Construct messages using the supplied frozen policy."""
 
-    - policy: the policy text (the task's llm_policy file, e.g. llm/policies/toxicity.md).
-    - request.text: the comment. Markdown is possible; the classifier normalizes it, the LLM can read it as is.
-    - context: what else to include.
-        "comment": the comment alone.
-        "parent":  plus request.parent_text, if any.
-        "thread":  plus request.thread.title and request.prior_comments (oldest first), if any.
-    Never include gold labels or annotation scores (decision log D07, D13). The request doesn't carry them anyway.
+    if context not in CONTEXTS:
+        raise ValueError(f"Unsupported context: {context}")
 
-    gpt-oss-safeguard takes the policy as the system message and the content to judge as the user message, and
-    answers with its reasoning and a final label: say in the policy what the final answer must look like (e.g. a
-    single 0 or 1), so parse_response can find it.
-    """
-    raise NotImplementedError("TODO (Member A): write the prompt; see the docstring")
+    if context == "thread":
+        raise ValueError("Thread context is not implemented yet.")
+
+    user_prompt = f"Target comment: {request.text}"
+
+    if context == "parent" and request.parent_text is not None:
+        user_prompt = (
+            f"Parent comment: {request.parent_text}\n"
+            + user_prompt
+        )
+
+    return [
+        {"role": "system", "content": policy},
+        {"role": "user", "content": user_prompt},
+    ]
 
 
-def parse_response(body: dict[str, Any]) -> tuple[bool, float | None, str]:
-    """(violates, p_violation, reasoning) from a /v1/chat/completions response body.
+def parse_response(
+    body: dict[str, Any],
+) -> tuple[bool, float | None, str]:
+    """Extract the binary label and normalized label probability."""
 
-    - violates: the final label.
-    - p_violation: the probability of a violation, from the log-probabilities of the label token in the final answer
-      (not the reasoning). The request asks for logprobs (tier.py), so they're in
-      body["choices"][0]["logprobs"]["content"]: one entry per output token, each with "token", "logprob" and
-      "top_logprobs". Find the final answer's label token; p = exp(logprob of "1") / (exp(lp("0")) + exp(lp("1"))),
-      using top_logprobs for whichever wasn't chosen. Return None if it can't be found: the router then can't tell
-      unsure verdicts apart, so prefer to find it.
-    - reasoning: what moderators should read in the review queue (the model's reasoning, trimmed).
+    choices = body.get("choices") or []
 
-    Raise ValueError if the output has no usable label: the router then treats the call as failed (human review).
-    """
-    raise NotImplementedError("TODO (Member A): parse the model's answer; see the docstring")
+    if not choices:
+        raise ValueError("No choices returned by the LLM.")
+
+    choice = choices[0]
+    message = choice.get("message") or {}
+    raw = message.get("content")
+
+    if not isinstance(raw, str):
+        raise ValueError("Missing classification output.")
+
+    label = raw.strip()
+
+    if label not in ("0", "1"):
+        raise ValueError("Invalid binary classification output.")
+
+    violates = label == "1"
+    probability = None
+
+    tokens = (
+        (choice.get("logprobs") or {}).get("content") or []
+    )
+
+    for entry in tokens:
+
+        if entry.get("token") != label:
+            continue
+
+        candidates = {
+            item["token"]: item["logprob"]
+            for item in entry.get("top_logprobs", [])
+            if "token" in item and "logprob" in item
+        }
+
+        candidates[label] = entry.get("logprob")
+
+        l0 = candidates.get("0")
+        l1 = candidates.get("1")
+
+        if not isinstance(l0, (int, float)):
+            continue
+
+        if not isinstance(l1, (int, float)):
+            continue
+
+        if not math.isfinite(l0) or not math.isfinite(l1):
+            continue
+
+        m = max(l0, l1)
+
+        p0 = math.exp(l0 - m)
+        p1 = math.exp(l1 - m)
+
+        probability = p1 / (p0 + p1)
+        break
+
+    reasoning = message.get("reasoning")
+
+    if not isinstance(reasoning, str):
+        reasoning = ""
+
+    return violates, probability, reasoning
