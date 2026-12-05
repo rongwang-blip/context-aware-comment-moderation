@@ -117,6 +117,12 @@ def test_recent_decisions_and_ui():
         page = client.get("/ui/")  # the built React app; it holds no data, so it needs no key
         assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
         assert '<div id="root">' in page.text
+        # Stable file names: browsers must revalidate, or they'd keep an old UI after an update
+        assert page.headers["cache-control"] == "no-cache"
+        asset = next(part.split('"')[0] for part in page.text.split('src="/ui/')[1:] if part.split('"')[0].endswith(".js"))
+        script = client.get(f"/ui/{asset}")
+        assert script.status_code == 200 and script.headers["cache-control"] == "no-cache"
+        assert client.get(f"/ui/{asset}", headers={"If-None-Match": script.headers["etag"]}).status_code == 304
         assert client.get("/", follow_redirects=False).headers["location"] == "/ui/"
 
 
@@ -161,7 +167,7 @@ def test_demo_replay(monkeypatch):
 
     with TestClient(_client(demo=False)) as client:
         assert client.post("/v1/demo/replay", json={"n": 2}).status_code == 404
-        assert client.get("/v1/info").json()["demo"] == {"enabled": False, "running": False}
+        assert client.get("/v1/info").json()["demo"] == {"enabled": False, "running": False, "blocked": None}
 
     with TestClient(_client(demo=True)) as client:
         assert client.post("/v1/demo/replay", json={"n": 0}).status_code == 422

@@ -132,6 +132,62 @@ Then run `uv run modcascade serve`, open http://localhost:8000/ui/ and click **L
 now show the LLM step with its verdict and reasoning, and unsure verdicts go to review. The Configuration page sets how
 unsure counts as unsure (the LLM uncertainty threshold).
 
+## Switching between models (e.g. OpenRouter)
+
+To pick the LLM tier's model from the UI, the main config lists **profiles**, one file each:
+
+```toml
+# config/moderation.toml
+[llm]
+profile = "disabled"                      # the one active at startup, or a profile name
+
+[[llm.profiles]]
+name = "deepseek-v4.1-flash"
+label = "DeepSeek V4.1 Flash"             # shown in the selector and the header badge
+file = "moderation.deepseek-pilot.toml"   # relative to this config
+
+[[llm.profiles]]
+name = "qwen4-max"
+label = "Qwen4 Max"
+file = "moderation.qwen4-pilot.toml"
+```
+
+Each profile file needs an `[llm]` table. It's passed to the factory **unchanged**, so every model-specific inference
+setting is preserved:
+
+```toml
+# config/moderation.deepseek-pilot.toml
+[llm]
+factory = "llm.tier:create"
+timeout_s = 60
+max_concurrency = 8
+
+[llm.options]
+base_url = "https://openrouter.ai/api/v1"
+model = "deepseek/deepseek-v4.1-flash"     # OpenRouter IDs: deepseek/deepseek-v4.1-flash, qwen/qwen4-max
+api_key_env = "OPENROUTER_API_KEY"         # the key itself stays in the environment
+temperature = 0.0
+max_tokens = 1024
+extra_body = { provider = { require_parameters = true } }   # e.g. only providers that return logprobs
+```
+
+How it behaves:
+
+- **Selecting a model:** pick one on the **Configuration** page and click **Save**. It applies to new comments without a
+  restart; comments already with the LLM finish on the model they started with, and the old client closes after. The
+  switch is saved, survives restarts and appears in the change history.
+- **Disabled:** escalated comments go to human review.
+- **Model identification:** every decision records the model in `model_versions.llm` and in each LLM verdict. The
+  header shows the active model.
+- **Failures:** a model that fails (no key, network, timeout) sends the comment to review. A profile whose file is
+  missing or invalid shows as unavailable.
+- **Credentials:** the UI never shows them; options named like `api_key` are hidden.
+- **External APIs:** while a model behind an external API is active, **Load demo** is off, so dataset comments aren't
+  sent to it. Evaluation runs still go through it; mind the cost.
+- **Checking a profile:** `modcascade llm-check --profile deepseek-v4.1-flash`.
+
+On OpenRouter, log-probabilities depend on the provider. Check that `llm-check` reports `p_violation`.
+
 ## Step 5: the experiment runs
 
 ```bash

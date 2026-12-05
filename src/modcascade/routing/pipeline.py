@@ -18,10 +18,18 @@ from typing import Protocol
 
 from modcascade.classifier.tier import FastScores, FastTierProtocol
 from modcascade.common.contract import Action, Decision, LLMVerdict, ModerationRequest, Route, TaskScore, Tier
-from modcascade.common.settings import HumanSettings, RuntimeConfig, Settings, TaskSpec
+from modcascade.common.settings import (
+    DEFAULT_PROFILE,
+    DISABLED,
+    HumanSettings,
+    LLMSettings,
+    RuntimeConfig,
+    Settings,
+    TaskSpec,
+)
 from modcascade.common.text import normalize
 from modcascade.routing.audit import DecisionSink, NullSink
-from modcascade.routing.llm_tier import LLMTier
+from modcascade.routing.llm_tier import LLMProfile, LLMTier, TierHandle
 from modcascade.routing.policies import EscalationPolicy, llm_uncertainty, make_policy
 from modcascade.routing.router import resolve_reason, route_task
 
@@ -69,6 +77,7 @@ class PipelineConfig:
     policy: EscalationPolicy
     human: HumanSettings
     revision: str = ""
+    llm: TierHandle | None = None  # the LLM tier this batch uses, or None (disabled)
 
 
 class ModerationPipeline:
@@ -79,17 +88,19 @@ class ModerationPipeline:
         tasks: Sequence[TaskSpec],
         policy: EscalationPolicy,
         human: HumanSettings,
-        llm: LLMTier | None = None,
+        llm: LLMTier | TierHandle | None = None,
         llm_timeout_s: float = 30.0,
         llm_max_concurrency: int = 8,
         sink: DecisionSink | None = None,
         revision: str = "",
     ):
         self.fast = fast
-        self._config = PipelineConfig(tuple(tasks), policy, human, revision)
-        self.llm = llm
-        self.llm_timeout_s = llm_timeout_s
-        self._llm_slots = asyncio.Semaphore(llm_max_concurrency)
+        if llm is not None and not isinstance(llm, TierHandle):
+            # A bare tier (tests, simple setups): its own unnamed profile
+            limits = LLMSettings(timeout_s=llm_timeout_s, max_concurrency=llm_max_concurrency)
+            model = str(getattr(llm, "model", "") or DEFAULT_PROFILE)
+            llm = TierHandle(LLMProfile(DEFAULT_PROFILE, model, limits), llm)
+        self._config = PipelineConfig(tuple(tasks), policy, human, revision, llm)
         self.sink = sink or NullSink()
 
     @classmethod
@@ -108,14 +119,31 @@ class ModerationPipeline:
             revision=RuntimeConfig.from_settings(settings).revision,
         )
 
-    def configure(self, settings: Settings) -> None:
-        """Switches to new thresholds and routing for the next batch. Batches already running finish with the old."""
+    def configure(self, settings: Settings, llm: TierHandle | None | object = ...) -> None:
+        """Switches to new thresholds, routing and (if given) LLM tier for the next batch.
+
+        Batches already running finish with what they started with. A replaced LLM tier is retired: it's closed once
+        its last batch is done.
+        """
+        previous = self._config.llm
+        handle = previous if llm is ... else llm
         self._config = PipelineConfig(
             tuple(settings.tasks),
             make_policy(settings.routing.policy, settings.routing.context_weight),
             settings.human,
             RuntimeConfig.from_settings(settings).revision,
+            handle,
         )
+        if previous is not None and previous is not handle:
+            previous.retire()
+
+    @property
+    def llm(self) -> LLMTier | None:
+        return self._config.llm.tier if self._config.llm else None
+
+    @property
+    def llm_handle(self) -> TierHandle | None:
+        return self._config.llm
 
     @property
     def tasks(self) -> tuple[TaskSpec, ...]:
@@ -134,6 +162,9 @@ class ModerationPipeline:
         versions["routing"] = config.policy.name
         if config.revision:
             versions["config"] = config.revision
+        # Which LLM judged (or would have judged) this decision's escalations
+        versions["llm"] = config.llm.model if config.llm else DISABLED
+        versions["llm_profile"] = config.llm.profile.name if config.llm else DISABLED
         return versions
 
     @property
@@ -144,12 +175,18 @@ class ModerationPipeline:
         """Decisions for a batch. `record=False` skips the decision sinks, e.g. for evaluation runs."""
         start = time.perf_counter()
         config = self._config
-        to_score = [i for i, request in enumerate(requests) if normalize(request.text)]
-        scored = await self.fast.score([requests[i] for i in to_score]) if to_score else []
-        by_index = dict(zip(to_score, scored, strict=True))
-        decisions = list(
-            await asyncio.gather(*(self._decide(r, by_index.get(i), start, config) for i, r in enumerate(requests)))
-        )
+        if config.llm:
+            config.llm.acquire()  # a model switch now waits for this batch before closing this tier
+        try:
+            to_score = [i for i, request in enumerate(requests) if normalize(request.text)]
+            scored = await self.fast.score([requests[i] for i in to_score]) if to_score else []
+            by_index = dict(zip(to_score, scored, strict=True))
+            decisions = list(
+                await asyncio.gather(*(self._decide(r, by_index.get(i), start, config) for i, r in enumerate(requests)))
+            )
+        finally:
+            if config.llm:
+                config.llm.release()
         if record:
             await self.sink.record(requests, decisions)
         return decisions
@@ -194,7 +231,7 @@ class ModerationPipeline:
         if not escalated:
             return decision(Action.ALLOW, Tier.FAST, scores=scores)
 
-        verdicts = await self._ask_llm(request, [specs[s.task] for s in escalated])
+        verdicts = await self._ask_llm(request, [specs[s.task] for s in escalated], config.llm)
         violations: list[tuple[TaskScore, LLMVerdict]] = []
         doubts: list[tuple[TaskScore, LLMVerdict | None]] = []
         answered = False
@@ -225,15 +262,19 @@ class ModerationPipeline:
             return decision(Action.REVIEW, Tier.HUMAN, reason=reason(score), explanation=note, scores=scores, llm=llm)
         return decision(Action.ALLOW, Tier.LLM if answered else Tier.FAST, scores=scores, llm=llm)
 
-    async def _ask_llm(self, request: ModerationRequest, tasks: list[TaskSpec]) -> list[LLMVerdict | None]:
-        if self.llm is None:
+    async def _ask_llm(
+        self, request: ModerationRequest, tasks: list[TaskSpec], llm: TierHandle | None
+    ) -> list[LLMVerdict | None]:
+        if llm is None:
             return [None] * len(tasks)
-        return list(await asyncio.gather(*(self._judge(request, task) for task in tasks)))
+        return list(await asyncio.gather(*(self._judge(request, task, llm) for task in tasks)))
 
-    async def _judge(self, request: ModerationRequest, task: TaskSpec) -> LLMVerdict:
+    async def _judge(self, request: ModerationRequest, task: TaskSpec, llm: TierHandle) -> LLMVerdict:
         try:
-            async with self._llm_slots:
-                return await asyncio.wait_for(self.llm.judge(request, task), self.llm_timeout_s)
+            async with llm.slots:
+                verdict = await asyncio.wait_for(llm.tier.judge(request, task), llm.timeout_s)
+            # Every verdict says which model gave it, whatever the tier wrote
+            return verdict if verdict.model else verdict.model_copy(update={"model": llm.model})
         except Exception as error:  # noqa: BLE001 -- any LLM failure falls back to review
             logger.warning("LLM tier failed on comment %s (%s): %r", request.comment_id, task.name, error)
-            return LLMVerdict(task=task.name, violates=False, error=repr(error) or type(error).__name__)
+            return LLMVerdict(task=task.name, violates=False, model=llm.model, error=repr(error) or type(error).__name__)

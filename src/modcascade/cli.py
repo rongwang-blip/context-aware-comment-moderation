@@ -184,12 +184,25 @@ def llm_check(args: argparse.Namespace) -> None:
     from modcascade.common.settings import load_settings
     from modcascade.routing.llm_tier import SAMPLES, check_tier, load_llm_tier
 
+    from modcascade.common.settings import DISABLED
+    from modcascade.routing.llm_tier import build_tier, load_profiles
+
     settings = load_settings(args.config)
+    profile_name = args.profile or (settings.llm.profile if settings.llm.profiles else None)
     if args.factory:
         settings.llm.enabled, settings.llm.factory = True, args.factory
-    if not settings.llm.enabled:
-        sys.exit("The LLM tier is off in the config: set [llm] enabled = true (or pass --factory module:function)")
-    tier = load_llm_tier(settings)
+        tier = load_llm_tier(settings)
+    elif profile_name and profile_name != DISABLED:
+        profiles = load_profiles(settings.llm)
+        if profile_name not in profiles:
+            sys.exit(f"No LLM profile {profile_name!r}: the config lists {sorted(profiles)}")
+        handle = build_tier(profiles[profile_name], settings)
+        tier, settings.llm = handle.tier, profiles[profile_name].settings
+        settings.llm.factory = f"{settings.llm.factory} (profile {profile_name})"
+    elif settings.llm.enabled and not settings.llm.profiles:
+        tier = load_llm_tier(settings)
+    else:
+        sys.exit("No LLM tier to check: enable [llm], pick a profile with --profile, or pass --factory module:function")
     task = settings.tasks[0]
     samples = [ModerationRequest(comment_id="check", text=args.text, parent_text=args.parent)] if args.text else SAMPLES
 
@@ -242,8 +255,8 @@ def evaluate(args: argparse.Namespace) -> None:
         finally:
             store.close()
             await rt.scorer.batcher.stop()
-            if rt.llm is not None:
-                await rt.llm.aclose()
+            if rt.pipeline.llm_handle is not None:
+                await rt.pipeline.llm_handle.aclose()
 
     run_id, m = asyncio.run(run())
     pct = lambda x: "–" if x is None else f"{100 * x:.1f}%"  # noqa: E731
@@ -311,6 +324,7 @@ def main(argv: list[str] | None = None) -> None:
     p = commands.add_parser("llm-check", help="call the configured LLM tier on sample comments and check its answers")
     p.add_argument("--config", default=str(CONFIG))
     p.add_argument("--factory", help="check this tier instead of the config's, e.g. llm.tier:create")
+    p.add_argument("--profile", help="check this LLM profile ([[llm.profiles]] name) instead of the active one")
     p.add_argument("--text", help="judge this comment instead of the samples")
     p.add_argument("--parent", help="with --text: its parent comment")
     p.set_defaults(run=llm_check)

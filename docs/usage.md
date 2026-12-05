@@ -126,7 +126,9 @@ serve` and enter the key in the UI. The service checks `Authorization: Bearer <k
 
 ### The LLM tier
 
-Until the LLM tier is on, escalated comments go straight to human review. To turn it on, follow
+Until the LLM tier is on, escalated comments go straight to human review. With several models listed as profiles
+(e.g. DeepSeek and Qwen on OpenRouter), the **Configuration** page switches between them and "Disabled" while the
+service runs, and the header shows the active model. To set it up, follow
 **[llm/README.md](../llm/README.md)**: serve the model with vLLM, write the prompt, check it with `modcascade llm-check`,
 then set `[llm] enabled = true` in `config/moderation.toml` and restart.
 
@@ -150,7 +152,8 @@ with `cd ui && npx shadcn@latest add <component>`. The build is committed into t
 modcascade dev                   # installs the UI's packages the first time
 ```
 
-This runs the backend with auto-reload and the UI's dev server with hot reload. Open http://localhost:5173/ui/; Ctrl+C
+This runs the backend with auto-reload and the UI's dev server with hot reload. Build files have stable names (no
+content hashes), so a rebuild only changes the files whose content changed. Open http://localhost:5173/ui/; Ctrl+C
 stops both. When you're done, build into the package and commit the result:
 
 ```bash
@@ -222,6 +225,7 @@ The tests use fake tiers, so they need no models or GPU and run in about a secon
 | UI says "Wrong or missing API key" | The service was started with `MODERATION_API_KEY`: enter that key and click Connect |
 | "Load demo comments" is missing | Turn on **Demo comments** on the Configuration page |
 | UI says "The UI isn't built" | `cd ui && npm install && npm run build` |
+| The UI looks outdated after a pull | The build is committed, so `git pull` and restart `modcascade serve` (no Node needed), then refresh the page. The service tells browsers to check for new files on every load. |
 | Anything else | `modcascade doctor` |
 | "Demo: … is missing" | The processed data isn't there: run `modcascade setup` |
 | Slow on CPU | Set `device = "cuda"` in the config if you have a GPU; on CPU, toxic-bert scores about 20 comments/s |

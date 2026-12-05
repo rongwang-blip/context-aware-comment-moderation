@@ -111,7 +111,11 @@ class LLMVerdict(BaseModel):
 The service loads it by name: `[llm] enabled = true, factory = "llm.tier:create"`, where `create(settings)` returns an
 `LLMTier`; `[llm.options]` in the config reaches it as `settings.llm.options` (vLLM URL, model, context condition).
 `llm/` is a uv workspace member, so the service's environment imports it; vLLM itself runs as a separate server.
-`modcascade llm-check` calls a tier on sample comments and checks its answers against the contract, and
+Several models can be listed as **profiles** (`[[llm.profiles]]`, each a file whose `[llm]` table goes to the factory
+unchanged). The live config's `llm_profile` picks one or `disabled`. Each batch holds the tier it started with
+(`TierHandle`), so a switch never changes the model under a running request; the replaced tier closes once idle.
+Decisions record the model in `model_versions.llm`. `modcascade llm-check` calls a tier on sample comments and checks
+its answers against the contract, and
 `modcascade.routing.fake_llm` is a stand-in tier for trying the cascade without a model. The implementation guide is
 [llm/README.md](../llm/README.md). `task.llm_policy` is the path of the policy text to prompt with. Unsure verdicts go to review:
 uncertainty is `1 − max(p, 1 − p)` from `p_violation`, else `1 − agreement` (`policies.llm_uncertainty`).

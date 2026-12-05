@@ -1,4 +1,4 @@
-import { BookOpen, FlaskConical, KeyRound, ListChecks, Monitor, Moon, Settings2, ShieldCheck, Sun } from "lucide-react";
+import { BookOpen, Bot, FlaskConical, KeyRound, ListChecks, Monitor, Moon, Settings2, ShieldCheck, Sun } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, apiKey } from "@/api";
@@ -95,6 +95,7 @@ function Shell() {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-2">
+            {info && <ModelBadge info={info} />}
             <StatusBadge status={status} info={info} />
             <ApiKeyButton onSave={async () => {
               if (await connect()) toast.success("Connected");
@@ -125,19 +126,40 @@ function StatusBadge({ status, info }: { status: Status; info: Info | null }) {
         <Badge variant="outline" className="h-7 gap-1.5 px-2.5" tabIndex={0}>
           <span className={cn("size-2 rounded-full", status.ok ? "bg-allow" : "bg-remove")} aria-hidden />
           {status.text}
-          {info && <span className="hidden text-muted-foreground lg:inline">· LLM {info.llm_enabled ? "on" : "off"}</span>}
         </Badge>
       </TooltipTrigger>
       <TooltipContent className="max-w-sm">
         {info ? (
           <div className="space-y-1 text-xs">
-            <p>{info.llm_enabled ? "LLM tier on" : "LLM tier off: escalated comments go to human review"}</p>
+            <p>{info.llm ? `LLM tier: ${info.llm.label} (${info.llm.model})` : "LLM tier off: escalated comments go to human review"}</p>
             <p>Routing: {info.routing.policy.replaceAll("_", " ")}{info.routing.context_weight ? ` (w = ${info.routing.context_weight})` : ""}</p>
             {Object.entries(info.versions).map(([k, v]) => <p key={k} className="font-mono opacity-80">{k}: {v}</p>)}
           </div>
         ) : (
           "Not connected to the moderation service"
         )}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The model the LLM tier uses right now, or that it's off. Links to where it's changed. */
+function ModelBadge({ info }: { info: Info }) {
+  const llm = info.llm;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <a href="#/config" className="hidden sm:block">
+          <Badge variant="outline" className={cn("h-7 gap-1.5 px-2.5", llm && "border-tier-llm/40")}>
+            <Bot className={cn("size-3.5", llm ? "text-tier-llm" : "text-muted-foreground")} aria-hidden />
+            {llm ? llm.label : "LLM off"}
+            {llm?.external && <span className="text-muted-foreground">· API</span>}
+          </Badge>
+        </a>
+      </TooltipTrigger>
+      <TooltipContent>
+        {llm ? <span className="font-mono">{llm.model}</span> : "No LLM tier: escalated comments go to human review"}
+        <span className="block opacity-70">Change it on the Configuration page</span>
       </TooltipContent>
     </Tooltip>
   );

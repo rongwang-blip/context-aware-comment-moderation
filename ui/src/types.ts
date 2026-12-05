@@ -63,8 +63,28 @@ export interface Info {
   human: HumanSettings;
   llm_enabled: boolean;
   store: { persistent: boolean; count: number };
-  demo: { enabled: boolean; running: boolean };
+  demo: { enabled: boolean; running: boolean; blocked: string | null };
+  llm: ActiveLLM | null;
   evaluation: { enabled: boolean; running: string | null };
+}
+
+export interface ActiveLLM {
+  profile: string;
+  label: string;
+  model: string;
+  external: boolean;
+}
+
+export interface LLMProfile {
+  name: string;
+  label: string;
+  model: string;
+  external: boolean;
+  available: boolean;
+  error: string | null;
+  file: string | null;
+  factory: string | null;
+  options: Record<string, unknown>;
 }
 
 export interface HumanSettings {
@@ -84,6 +104,7 @@ export interface RuntimeConfig {
   context_weight: number;
   human: HumanSettings;
   demo_replay: boolean;
+  llm_profile: string;
 }
 
 export interface ConfigView {
@@ -94,6 +115,8 @@ export interface ConfigView {
   revision: string;
   config_path: string | null;
   has_context_model: boolean;
+  llm_profiles: LLMProfile[];
+  llm_problem: string | null;
   restart_only: Record<string, unknown>;
   restart_needed?: string[];
 }

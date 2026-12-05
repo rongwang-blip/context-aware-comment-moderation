@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+from collections.abc import Callable
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -25,9 +26,9 @@ from pydantic import BaseModel, Field
 
 from modcascade.common.contract import BatchRequest, BatchResponse, Decision, ModerationRequest
 from modcascade.common import schema
-from modcascade.common.settings import CONFIG_ENV, RuntimeConfig, Settings, load_settings
+from modcascade.common.settings import CONFIG_ENV, DISABLED, RuntimeConfig, Settings, load_settings
 from modcascade.routing.audit import DecisionStore, FanOutSink, JsonlDecisionSink
-from modcascade.routing.llm_tier import LLMTier, load_llm_tier
+from modcascade.routing.llm_tier import LLMProfile, LLMTier, build_tier, load_profiles
 from modcascade.routing.pipeline import ModerationPipeline
 from modcascade.service.config import ConfigError, ConfigManager, ConfigStore
 from modcascade.service.evaluation import EvaluationStore, load_split, run_evaluation
@@ -68,6 +69,16 @@ DEMO_DELAY_S = 0.15
 
 
 STATIC_DIR = Path(__file__).parent / "static"  # the built React UI (ui/ → npm run build)
+
+
+class RevalidatedStaticFiles(StaticFiles):
+    """The UI's files keep stable names across builds, so browsers must check for a newer one on every load:
+    no-cache means "revalidate" (a 304 when nothing changed), not "don't cache"."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 DOCS_DIR = schema.REPO_ROOT / "docs"
 
 
@@ -81,31 +92,63 @@ async def _build_runtime(settings: Settings, config_path: Path | None = None) ->
     )
     scorer = BatchingFastScorer(tier, settings.service.max_batch_size, settings.service.max_wait_ms)
     scorer.batcher.start()
-    llm = load_llm_tier(settings)
     service = settings.service
+    llm_profiles = load_profiles(settings.llm)
     store = DecisionStore(service.store or ":memory:", service.store_max_rows if service.store else 1000)
     sink = FanOutSink(store, *([JsonlDecisionSink(service.decision_log)] if service.decision_log else []))
     api_key = os.environ.get(settings.service.api_key_env) or None
     if api_key is None:
         logger.warning("%s is unset: the API accepts unauthenticated requests", settings.service.api_key_env)
-    pipeline = ModerationPipeline.from_settings(settings, scorer, llm, sink)
-    logger.info("Ready: %s", pipeline.versions)
+    pipeline = ModerationPipeline.from_settings(settings, scorer, None, sink)
     rt = Runtime(
-        pipeline=pipeline, settings=settings, api_key=api_key, llm=llm, scorer=scorer, store=store,
+        pipeline=pipeline, settings=settings, api_key=api_key, llm=None, scorer=scorer, store=store,
         demo_replay=service.demo_replay,
         evaluation=EvaluationStore(service.store or ":memory:") if service.evaluation else None,
     )
 
-    def apply(effective: Settings) -> None:
-        pipeline.configure(effective)
-        rt.demo_replay = effective.service.demo_replay
-        logger.info("Configuration %s applied", RuntimeConfig.from_settings(effective).revision)
-
     rt.config = ConfigManager(
-        settings, ConfigStore(service.store or ":memory:"), apply, config_path,
-        has_context_model=settings.routing.context_model is not None,
+        settings, ConfigStore(service.store or ":memory:"), make_apply(rt, llm_profiles), config_path,
+        has_context_model=settings.routing.context_model is not None, llm_profiles=llm_profiles,
     )
+    logger.info("Ready: %s", pipeline.versions)
     return rt
+
+
+def make_apply(rt: Runtime, llm_profiles: dict[str, LLMProfile]) -> Callable[[Settings], None]:
+    """How live settings take effect: the pipeline's thresholds and routing, and the selected LLM profile's tier."""
+
+    def apply(effective: Settings) -> None:
+        name = RuntimeConfig.from_settings(effective).llm_profile
+        current = rt.pipeline.llm_handle
+        if name == DISABLED:
+            handle = None
+        elif current is not None and current.profile.name == name:
+            handle = current
+        else:
+            handle = build_tier(llm_profiles[name], effective)  # may raise: then nothing changes
+        rt.pipeline.configure(effective, handle)
+        rt.demo_replay = effective.service.demo_replay
+        logger.info("Configuration %s applied: LLM %s", RuntimeConfig.from_settings(effective).revision,
+                    handle.model if handle else DISABLED)
+
+    return apply
+
+
+def llm_view(rt: Runtime) -> dict | None:
+    """The active LLM model, for the header badge: never credentials."""
+    handle = rt.pipeline.llm_handle
+    if handle is None:
+        return None
+    return {"profile": handle.profile.name, "label": handle.profile.label, "model": handle.model,
+            "external": handle.profile.external}
+
+
+def demo_blocked(rt: Runtime) -> str | None:
+    """Why the demo can't run now, if it can't: it would send dataset comments to a hosted API."""
+    handle = rt.pipeline.llm_handle
+    if handle is not None and handle.profile.external:
+        return f"Demo comments are off while an external API model ({handle.profile.label}) is active"
+    return None
 
 
 async def _stream_demo(rt: Runtime, requests: list[ModerationRequest]) -> None:
@@ -138,6 +181,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                     await asyncio.gather(task, return_exceptions=True)
             if built.scorer is not None:
                 await built.scorer.batcher.stop()
+            if built.pipeline.llm_handle is not None:
+                await built.pipeline.llm_handle.aclose()
             if built.llm is not None:
                 await built.llm.aclose()
             if built.store is not None and runtime is None:
@@ -193,8 +238,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             "routing": {"policy": pipeline.policy.name, "context_weight": getattr(pipeline.policy, "weight", 0.0)},
             "human": pipeline.human.model_dump(),
             "llm_enabled": pipeline.llm is not None,
+            "llm": llm_view(rt),
             "store": {"persistent": bool(rt.settings and rt.settings.service.store), "count": rt.store.count() if rt.store else 0},
-            "demo": {"enabled": rt.demo_replay, "running": bool(rt.demo_task and not rt.demo_task.done())},
+            "demo": {"enabled": rt.demo_replay, "running": bool(rt.demo_task and not rt.demo_task.done()),
+                     "blocked": demo_blocked(rt)},
             "evaluation": {"enabled": rt.evaluation is not None, "running": eval_running(rt)},
         }
 
@@ -220,6 +267,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
 
         if not rt.demo_replay:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Demo replay is off: set service.demo_replay = true")
+        if blocked := demo_blocked(rt):
+            raise HTTPException(status.HTTP_409_CONFLICT, blocked)
         if rt.demo_task and not rt.demo_task.done():
             raise HTTPException(status.HTTP_409_CONFLICT, "A demo replay is already running")
         try:
@@ -312,7 +361,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     async def put_config(body: RuntimeConfig, rt: Runtime = Depends(authorize)) -> dict:
         """Saves new live settings as an override of the file's and applies them to the next batch."""
         try:
-            await asyncio.to_thread(config_manager(rt).update, body)
+            config_manager(rt).update(body)
         except ConfigError as error:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from None
         return config_view(rt)
@@ -320,14 +369,17 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     @app.post("/v1/config/reset")
     async def reset_config(rt: Runtime = Depends(authorize)) -> dict:
         """Drops the override: the config file's values apply again."""
-        await asyncio.to_thread(config_manager(rt).reset)
+        try:
+            config_manager(rt).reset()
+        except ConfigError as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from None
         return config_view(rt)
 
     @app.post("/v1/config/reload")
     async def reload_config(rt: Runtime = Depends(authorize)) -> dict:
         """Re-reads the config file from disk. An override, if any, still wins."""
         try:
-            restart = await asyncio.to_thread(config_manager(rt).reload)
+            restart = config_manager(rt).reload()
         except (ConfigError, ValueError, OSError) as error:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Couldn't reload the config file: {error}") from None
         return config_view(rt, restart_needed=restart)
@@ -375,7 +427,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         return RedirectResponse("/ui/")
 
     if (STATIC_DIR / "index.html").is_file():
-        app.mount("/ui", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
+        app.mount("/ui", RevalidatedStaticFiles(directory=STATIC_DIR, html=True), name="ui")
     else:
         @app.get("/ui", include_in_schema=False)
         async def ui_missing() -> HTMLResponse:

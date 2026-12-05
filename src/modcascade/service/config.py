@@ -19,7 +19,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from modcascade.common.settings import RuntimeConfig, Settings, load_settings
+from modcascade.common.settings import DISABLED, RuntimeConfig, Settings, load_settings
+from modcascade.routing.llm_tier import LLMProfile
 
 logger = logging.getLogger(__name__)
 
@@ -107,14 +108,17 @@ class ConfigManager:
         apply: Callable[[Settings], None],
         config_path: Path | None = None,
         has_context_model: bool = False,
+        llm_profiles: dict[str, LLMProfile] | None = None,
     ):
         self.base = settings  # the file's settings, as loaded
         self.store = store
         self._apply = apply
         self.config_path = config_path
         self.has_context_model = has_context_model
+        self.llm_profiles = llm_profiles or {}
         self.updated_at: str | None = None
         self.overridden = False
+        self.llm_problem: str | None = None  # why the configured LLM profile couldn't start, if it couldn't
 
         saved = store.override()
         if saved:
@@ -124,7 +128,13 @@ class ConfigManager:
                 self.overridden, self.updated_at = True, saved[1]
             except (ValidationError, ConfigError) as error:
                 logger.warning("Ignoring the saved config override, which no longer fits: %s", error)
-        self._apply(self.effective_settings)
+        try:
+            self.validate(self.effective)
+            self._apply(self.effective_settings)
+        except Exception as error:  # noqa: BLE001 -- start anyway, without the LLM tier, and say why
+            self.llm_problem = f"{self.effective.llm_profile}: {error}"
+            logger.error("Starting with the LLM tier disabled: %s", self.llm_problem)
+            self._apply(self.effective.model_copy(update={"llm_profile": DISABLED}).apply_to(self.base))
 
     @property
     def file_runtime(self) -> RuntimeConfig:
@@ -146,17 +156,34 @@ class ConfigManager:
             raise ConfigError(f"Tasks are fixed by the loaded models: expected {sorted(loaded)}, got {sorted(runtime.tasks)}")
         if runtime.routing_policy == "confidence_plus_context" and not self.has_context_model:
             raise ConfigError("confidence_plus_context needs a context model, and none is loaded (routing.context_model)")
+        if runtime.llm_profile != DISABLED:
+            profile = self.llm_profiles.get(runtime.llm_profile)
+            if profile is None:
+                raise ConfigError(f"Unknown LLM profile {runtime.llm_profile!r}: choose from {[DISABLED, *self.llm_profiles]}")
+            if not profile.available:
+                raise ConfigError(f"LLM profile {profile.name} is unavailable: {profile.error}")
+
+    def _switch(self, settings: Settings) -> None:
+        """Applies settings; a profile that fails to load raises here, before anything is saved."""
+        try:
+            self._apply(settings)
+        except ConfigError:
+            raise
+        except Exception as error:  # noqa: BLE001 -- e.g. the LLM tier's factory failed: report it, change nothing
+            raise ConfigError(f"Couldn't switch: {error}") from error
+        self.llm_problem = None
 
     def update(self, runtime: RuntimeConfig) -> None:
         self.validate(runtime)
+        self._switch(runtime.apply_to(self.base))
         self.updated_at = self.store.save(runtime, "update")
         self.overridden = True
-        self._apply(self.effective_settings)
 
     def reset(self) -> None:
+        self.validate(self.file_runtime)
+        self._switch(self.file_runtime.apply_to(self.base))
         self.store.clear(self.file_runtime, "reset")
         self.overridden, self.updated_at = False, None
-        self._apply(self.effective_settings)
 
     def reload(self) -> list[str]:
         """Re-reads the config file. Returns the changed settings that need a restart to take effect."""
@@ -167,10 +194,11 @@ class ConfigManager:
         if restart:
             # Keep what's loaded for those; take only the live values from the file
             fresh = RuntimeConfig.from_settings(fresh).apply_to(self.base)
-        self.validate(RuntimeConfig.from_settings(fresh))
+        effective = self.effective if self.overridden else RuntimeConfig.from_settings(fresh)
+        self.validate(effective)
+        self._switch(effective.apply_to(fresh))
         self.base = fresh
         self.store.log("reload", RuntimeConfig.from_settings(fresh))
-        self._apply(self.effective_settings)
         return restart
 
     def view(self) -> dict:
@@ -184,6 +212,9 @@ class ConfigManager:
             "revision": self.effective.revision,
             "config_path": str(self.config_path) if self.config_path else None,
             "has_context_model": self.has_context_model,
+            # The models the LLM tier can switch between; credentials are never included
+            "llm_profiles": [profile.public() for profile in self.llm_profiles.values()],
+            "llm_problem": self.llm_problem,
             "restart_only": {
                 "models": {task.name: str(task.model) for task in base.tasks},
                 "context_model": str(base.routing.context_model) if base.routing.context_model else None,
@@ -193,7 +224,7 @@ class ConfigManager:
                 "store": str(base.service.store) if base.service.store else None,
                 "decision_log": str(base.service.decision_log) if base.service.decision_log else None,
                 "evaluation": base.service.evaluation,
-                "llm": {"enabled": base.llm.enabled, "factory": base.llm.factory, "timeout_s": base.llm.timeout_s},
+                "llm.profile_files": {p.name: str(p.file) for p in self.llm_profiles.values() if p.file} or None,
                 "api_key_required": None,  # filled in by the service, which knows; the key itself is never shown
             },
         }
@@ -210,6 +241,6 @@ def restart_needed(old: Settings, new: Settings) -> list[str]:
                   "evaluation"):
         if getattr(old.service, field) != getattr(new.service, field):
             changed.append(f"service.{field}")
-    if old.llm != new.llm:
-        changed.append("llm")
+    if old.llm.model_copy(update={"profile": None}) != new.llm.model_copy(update={"profile": None}):
+        changed.append("llm (profiles and their files are read at startup)")
     return changed

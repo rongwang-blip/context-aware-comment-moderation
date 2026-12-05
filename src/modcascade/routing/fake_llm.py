@@ -8,6 +8,7 @@ tier exists, and for tests. Never for results.
     [llm.options]
     latency_ms = 300     # pretend to think
     fail = false         # true: every call fails, to see the fallback to human review
+    model = "fake-llm"   # the name it reports, to tell profiles apart
 """
 
 from __future__ import annotations
@@ -23,9 +24,10 @@ INSULTS = re.compile(r"\b(idiot|stupid|moron|dumb|loser|shut up|pathetic|fool|sc
 
 
 class FakeLLMTier:
-    def __init__(self, latency_ms: float = 300, fail: bool = False):
+    def __init__(self, latency_ms: float = 300, fail: bool = False, model: str = "fake-llm"):
         self.latency_s = latency_ms / 1000
         self.fail = fail
+        self.model = model
 
     async def judge(self, request: ModerationRequest, task: TaskSpec) -> LLMVerdict:
         await asyncio.sleep(self.latency_s)
@@ -42,7 +44,7 @@ class FakeLLMTier:
         if request.parent_text:
             reasoning += " It saw the parent comment."
         return LLMVerdict(
-            task=task.name, violates=p >= 0.5, p_violation=round(p, 3), reasoning=reasoning, model="fake-llm",
+            task=task.name, violates=p >= 0.5, p_violation=round(p, 3), reasoning=reasoning, model=self.model,
             prompt_tokens=len(request.text.split()) + len((request.parent_text or "").split()), completion_tokens=12,
         )
 
@@ -52,4 +54,8 @@ class FakeLLMTier:
 
 def create(settings: Settings) -> FakeLLMTier:
     options = settings.llm.options
-    return FakeLLMTier(latency_ms=float(options.get("latency_ms", 300)), fail=bool(options.get("fail", False)))
+    return FakeLLMTier(
+        latency_ms=float(options.get("latency_ms", 300)),
+        fail=bool(options.get("fail", False)),
+        model=str(options.get("model", "fake-llm")),
+    )

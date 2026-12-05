@@ -33,7 +33,20 @@ policy = "confidence_plus_context"   # or "confidence_only"
 context_model = "../models/context_sensitivity"
 context_weight = 0.5                 # tuned on validation by routing.sweep
 
+# Selectable models: the Configuration page switches between these and "disabled" while the service runs. Each
+# profile file's [llm] table (factory, timeout_s, max_concurrency, [llm.options]) is used exactly as written.
+# [[llm.profiles]]
+# name = "deepseek-v4.1-flash"
+# label = "DeepSeek V4.1 Flash"
+# file = "moderation.deepseek-pilot.toml"
+#
+# [[llm.profiles]]
+# name = "qwen4-max"
+# label = "Qwen4 Max"
+# file = "moderation.qwen4-pilot.toml"
+
 [llm]
+# profile = "disabled"     # with [[llm.profiles]]: the one active at startup
 enabled = false            # until the LLM tier is deployed: escalations go to human review
 # factory = "llm.tier:create"
 timeout_s = 30

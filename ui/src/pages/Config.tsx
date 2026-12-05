@@ -178,6 +178,8 @@ export default function ConfigPage({ connected, onApplied }: { connected: boolea
         </CardContent>
       </Card>
 
+      <LLMCard view={view} value={draft.llm_profile} onChange={(v) => set({ llm_profile: v })} />
+
       {Object.entries(draft.tasks).map(([name, task]) => (
         <Card key={name}>
           <CardHeader>
@@ -272,5 +274,81 @@ export default function ConfigPage({ connected, onApplied }: { connected: boolea
         </Card>
       </div>
     </div>
+  );
+}
+
+function LLMCard({ view, value, onChange }: { view: ConfigView; value: string; onChange: (v: string) => void }) {
+  const profiles = view.llm_profiles;
+  const selected = profiles.find((p) => p.name === value);
+  const optionRows = selected ? Object.entries(selected.options).filter(([k]) => k !== "model") : [];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">LLM tier</CardTitle>
+        <CardDescription>
+          The model that judges escalated comments. Switching applies to new comments; comments already with the LLM
+          finish on the model they started with. Every decision records the model it used.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-6 md:grid-cols-2">
+        {view.llm_problem && (
+          <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive md:col-span-2" role="alert">
+            Started with the LLM tier off: {view.llm_problem}
+          </p>
+        )}
+        <Field id="llm-profile" label="Model"
+          hint={profiles.length ? "Profiles come from [[llm.profiles]] in the config; their files are read at startup." : "No profiles in the config: add [[llm.profiles]] (llm/README.md)."}
+          live={value} file={view.file.llm_profile}>
+          <Select value={value} onValueChange={onChange}>
+            <SelectTrigger id="llm-profile" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="disabled">Disabled: escalations go to human review</SelectItem>
+              {profiles.map((p) => (
+                <SelectItem key={p.name} value={p.name} disabled={!p.available}>
+                  {p.label}{!p.available && " (unavailable)"}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        <div className="space-y-2 text-sm">
+          {selected ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{selected.model || selected.name}</code>
+                {selected.external ? (
+                  <Badge variant="outline" className="border-review/40 text-review">external API · demo comments off</Badge>
+                ) : (
+                  <Badge variant="secondary">local</Badge>
+                )}
+              </div>
+              {selected.file && <p className="truncate font-mono text-xs text-muted-foreground" title={selected.file}>{selected.file}</p>}
+              {optionRows.length > 0 && (
+                <Table>
+                  <TableBody>
+                    {optionRows.map(([k, v]) => (
+                      <TableRow key={k}>
+                        <TableCell className="py-1 font-mono text-xs text-muted-foreground">{k}</TableCell>
+                        <TableCell className="max-w-56 truncate py-1 font-mono text-xs" title={typeof v === "object" ? JSON.stringify(v) : String(v)}>
+                          {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+              <p className="text-xs text-muted-foreground">Inference settings come from the profile file and aren't edited here. Credentials stay on the server.</p>
+            </>
+          ) : (
+            <p className="text-muted-foreground">
+              {value === "disabled" ? "No LLM: every escalated comment goes to human review." : `Unknown profile ${value}`}
+            </p>
+          )}
+          {profiles.filter((p) => !p.available).map((p) => (
+            <p key={p.name} className="text-xs text-destructive">{p.label} is unavailable: {p.error}</p>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -109,9 +110,16 @@ export default function ModerationPage({ info, onStatus }: { info: Info | null; 
             <div className="flex items-center gap-2">
               <TryComment onDone={async (id) => { setSelected(id); await refresh(); }} />
               {info?.demo.enabled && (
-                <Button variant="outline" size="sm" onClick={loadDemo} disabled={recent.demo_running}>
-                  <Sparkles /> {recent.demo_running ? "Loading…" : "Load demo"}
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span tabIndex={info.demo.blocked ? 0 : -1}>
+                      <Button variant="outline" size="sm" onClick={loadDemo} disabled={recent.demo_running || !!info.demo.blocked}>
+                        <Sparkles /> {recent.demo_running ? "Loading…" : "Load demo"}
+                      </Button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{info.demo.blocked ?? "Stream 50 validation comments through the cascade"}</TooltipContent>
+                </Tooltip>
               )}
               <AlertDialog>
                 <AlertDialogTrigger asChild>
@@ -267,6 +275,8 @@ function TryComment({ onDone }: { onDone: (decisionId: string) => Promise<void> 
   const [text, setText] = useState("");
   const [parent, setParent] = useState("");
   const [busy, setBusy] = useState(false);
+  // Set synchronously: a fast double-click (or Enter twice) can't submit again before React re-renders the button
+  const inFlight = useRef(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -277,6 +287,8 @@ function TryComment({ onDone }: { onDone: (decisionId: string) => Promise<void> 
           className="flex flex-col gap-4"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (inFlight.current) return;
+            inFlight.current = true;
             setBusy(true);
             try {
               const d = await api<Decision>("/v1/moderate", { method: "POST", ...json({ comment_id: `ui-${Date.now().toString(36)}`, text, parent_text: parent || null }) });
@@ -288,7 +300,8 @@ function TryComment({ onDone }: { onDone: (decisionId: string) => Promise<void> 
             } catch (err) {
               toast.error((err as Error).message);
             } finally {
-              setBusy(false);
+              inFlight.current = false;
+              setBusy(false); // re-enabled whether the request succeeded or failed
             }
           }}
         >
@@ -305,7 +318,10 @@ function TryComment({ onDone }: { onDone: (decisionId: string) => Promise<void> 
             <Textarea id="try-parent" value={parent} onChange={(e) => setParent(e.target.value)} rows={2} />
           </div>
           <DialogFooter>
-            <Button type="submit" disabled={busy || !text.trim()}>{busy ? "Moderating…" : "Moderate"}</Button>
+            <Button type="submit" disabled={busy || !text.trim()} aria-busy={busy}>
+              {busy && <Spinner aria-hidden />}
+              {busy ? "Moderating…" : "Moderate"}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

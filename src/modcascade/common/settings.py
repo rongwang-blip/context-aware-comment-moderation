@@ -45,6 +45,21 @@ class RoutingSettings(BaseModel):
         return self
 
 
+class LLMProfileSpec(BaseModel):
+    """A selectable LLM-tier model: a name, a label for the UI, and a profile file whose [llm] table is used as is."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    label: str = Field(min_length=1, max_length=80)
+    file: Path
+    # Whether calls leave this machine (a hosted API). Unset: decided from [llm.options] base_url.
+    external: bool | None = None
+
+
+DISABLED = "disabled"  # the selector's "no LLM tier" choice
+
+
 class LLMSettings(BaseModel):
     enabled: bool = False
     # "module:function" returning an object with the modcascade.routing.llm_tier.LLMTier interface, e.g. "llm.tier:create"
@@ -54,11 +69,20 @@ class LLMSettings(BaseModel):
     # Anything the LLM tier needs, passed through untouched: [llm.options] in the config, settings.llm.options in the
     # factory. E.g. base_url, model, context ("comment", "parent", "thread"), samples, temperature.
     options: dict[str, Any] = Field(default_factory=dict)
+    # Selectable models ([[llm.profiles]]); with any, the Configuration page switches between them and "disabled".
+    profiles: list[LLMProfileSpec] = Field(default_factory=list)
+    # The profile active at startup, or "disabled". The live setting (RuntimeConfig.llm_profile) can change it.
+    profile: str | None = None
 
     @model_validator(mode="after")
     def _factory_present(self) -> LLMSettings:
-        if self.enabled and not self.factory:
+        if self.enabled and not self.factory and not self.profiles:
             raise ValueError("llm.enabled needs llm.factory")
+        names = [p.name for p in self.profiles]
+        if len(names) != len(set(names)) or DISABLED in names:
+            raise ValueError(f"llm.profiles names must be unique and not {DISABLED!r}: {names}")
+        if self.profile not in (None, DISABLED, *names):
+            raise ValueError(f"llm.profile {self.profile!r} isn't one of {[DISABLED, *names]}")
         return self
 
 
@@ -123,6 +147,8 @@ class RuntimeConfig(BaseModel):
     context_weight: float = Field(ge=0, le=10)
     human: HumanSettings
     demo_replay: bool
+    # The LLM-tier profile in use (llm.profiles), or "disabled"
+    llm_profile: str = DISABLED
 
     @classmethod
     def from_settings(cls, settings: Settings) -> RuntimeConfig:
@@ -137,6 +163,7 @@ class RuntimeConfig(BaseModel):
             context_weight=settings.routing.context_weight,
             human=settings.human,
             demo_replay=settings.service.demo_replay,
+            llm_profile=initial_llm_profile(settings.llm),
         )
 
     @property
@@ -156,7 +183,18 @@ class RuntimeConfig(BaseModel):
         settings.routing.context_weight = self.context_weight
         settings.human = self.human.model_copy()
         settings.service.demo_replay = self.demo_replay
+        settings.llm.profile = self.llm_profile
         return settings
+
+
+DEFAULT_PROFILE = "default"  # the base [llm] table, when no profiles are listed and it's enabled
+
+
+def initial_llm_profile(llm: LLMSettings) -> str:
+    """The profile in effect when nothing has been changed live."""
+    if llm.profiles:
+        return llm.profile or DISABLED
+    return DEFAULT_PROFILE if llm.enabled else DISABLED
 
 
 def _resolve(value: Path | None, base: Path) -> Path | None:
@@ -180,4 +218,6 @@ def load_settings(path: str | Path | None = None) -> Settings:
     settings.routing.context_model = _resolve(settings.routing.context_model, base)
     settings.service.decision_log = _resolve(settings.service.decision_log, base)
     settings.service.store = _resolve(settings.service.store, base)
+    for profile in settings.llm.profiles:
+        profile.file = _resolve(profile.file, base)
     return settings

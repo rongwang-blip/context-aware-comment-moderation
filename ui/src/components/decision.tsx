@@ -62,9 +62,9 @@ function Pipeline({ decision, info }: { decision: Decision; info: Info | null })
       : { name: "Router", state: "decided", label: "decided", note: `${decision.action} on the classifier's label` });
     if (!esc) steps.push({ name: "LLM tier", state: "skipped", label: "not needed", note: "" });
     else if (!verdicts.length) steps.push({ name: "LLM tier", state: "warn", label: "unavailable", note: info && !info.llm_enabled ? "turned off" : "no answer" });
-    else if (failed) steps.push({ name: "LLM tier", state: "warn", label: "failed", note: "error or timeout" });
-    else if (t === "llm") steps.push({ name: "LLM tier", state: "decided", label: "decided", note: decision.action, tone: "llm" });
-    else steps.push({ name: "LLM tier", state: "passed", label: "unsure", note: "uncertainty over threshold" });
+    else if (failed) steps.push({ name: "LLM tier", state: "warn", label: "failed", note: `error or timeout · ${verdicts[0].model || "?"}` });
+    else if (t === "llm") steps.push({ name: "LLM tier", state: "decided", label: "decided", note: `${decision.action} · ${verdicts[0].model}`, tone: "llm" });
+    else steps.push({ name: "LLM tier", state: "passed", label: "unsure", note: `uncertain · ${verdicts[0].model}` });
     steps.push(t === "human"
       ? { name: "Human review", state: "decided", label: "queued", note: "a moderator decides", tone: "human" }
       : { name: "Human review", state: "skipped", label: "not needed", note: "" });
@@ -99,6 +99,7 @@ export function DecisionDetail({ item: { request, decision }, info, gold }: { it
         <CardDescription className="font-mono text-xs">
           comment {request.comment_id} · {Math.round(decision.latency_ms)} ms
           {decision.model_versions.config && ` · config ${decision.model_versions.config}`}
+          {decision.model_versions.llm && ` · LLM ${decision.model_versions.llm}`}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 py-5">
