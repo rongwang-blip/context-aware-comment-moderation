@@ -140,7 +140,8 @@ class ModerationPipeline:
     def versions(self) -> dict[str, str]:
         return self._versions(self._config)
 
-    async def moderate(self, requests: Sequence[ModerationRequest]) -> list[Decision]:
+    async def moderate(self, requests: Sequence[ModerationRequest], *, record: bool = True) -> list[Decision]:
+        """Decisions for a batch. `record=False` skips the decision sinks, e.g. for evaluation runs."""
         start = time.perf_counter()
         config = self._config
         to_score = [i for i, request in enumerate(requests) if normalize(request.text)]
@@ -149,7 +150,8 @@ class ModerationPipeline:
         decisions = list(
             await asyncio.gather(*(self._decide(r, by_index.get(i), start, config) for i, r in enumerate(requests)))
         )
-        await self.sink.record(requests, decisions)
+        if record:
+            await self.sink.record(requests, decisions)
         return decisions
 
     async def moderate_one(self, request: ModerationRequest) -> Decision:

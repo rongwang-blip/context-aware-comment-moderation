@@ -30,6 +30,7 @@ from modcascade.routing.audit import DecisionStore, FanOutSink, JsonlDecisionSin
 from modcascade.routing.llm_tier import LLMTier, load_llm_tier
 from modcascade.routing.pipeline import ModerationPipeline
 from modcascade.service.config import ConfigError, ConfigManager, ConfigStore
+from modcascade.service.evaluation import EvaluationStore, load_split, run_evaluation
 
 logger = logging.getLogger("moderation.service")
 _bearer = HTTPBearer(auto_error=False)
@@ -46,6 +47,15 @@ class Runtime:
     demo_replay: bool = False  # whether the UI may stream dataset comments through the cascade
     demo_task: asyncio.Task | None = None
     config: ConfigManager | None = None  # live configuration, for the UI's config page
+    evaluation: EvaluationStore | None = None  # evaluation runs, for the UI's evaluation page
+    eval_task: asyncio.Task | None = None
+    eval_run: str | None = None
+
+
+class EvalRequest(BaseModel):
+    dataset: Literal["ccc"] = "ccc"
+    split: Literal["train", "validation", "test"] = "validation"
+    limit: int | None = Field(default=None, ge=1, le=50_000)
 
 
 class DemoReplay(BaseModel):
@@ -83,6 +93,7 @@ async def _build_runtime(settings: Settings, config_path: Path | None = None) ->
     rt = Runtime(
         pipeline=pipeline, settings=settings, api_key=api_key, llm=llm, scorer=scorer, store=store,
         demo_replay=service.demo_replay,
+        evaluation=EvaluationStore(service.store or ":memory:") if service.evaluation else None,
     )
 
     def apply(effective: Settings) -> None:
@@ -121,9 +132,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             yield
         finally:
             built: Runtime = app.state.runtime
-            if built.demo_task is not None:
-                built.demo_task.cancel()
-                await asyncio.gather(built.demo_task, return_exceptions=True)
+            for task in (built.demo_task, built.eval_task):
+                if task is not None:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
             if built.scorer is not None:
                 await built.scorer.batcher.stop()
             if built.llm is not None:
@@ -132,6 +144,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 built.store.close()
                 if built.config is not None:
                     built.config.store.close()
+                if built.evaluation is not None:
+                    built.evaluation.close()
 
     app = FastAPI(title="Comment moderation", version="0.1.0", lifespan=lifespan)
 
@@ -181,6 +195,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             "llm_enabled": pipeline.llm is not None,
             "store": {"persistent": bool(rt.settings and rt.settings.service.store), "count": rt.store.count() if rt.store else 0},
             "demo": {"enabled": rt.demo_replay, "running": bool(rt.demo_task and not rt.demo_task.done())},
+            "evaluation": {"enabled": rt.evaluation is not None, "running": eval_running(rt)},
         }
 
     @app.get("/v1/recent")
@@ -213,6 +228,68 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
         rt.demo_task = asyncio.create_task(_stream_demo(rt, [to_request(e) for e in examples]))
         return {"queued": len(examples)}
+
+    # ── Evaluation ──────────────────────────────────────────────────────────────
+
+    def eval_running(rt: Runtime) -> str | None:
+        return rt.eval_run if rt.eval_task and not rt.eval_task.done() else None
+
+    def eval_store(rt: Runtime) -> EvaluationStore:
+        if rt.evaluation is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Evaluation is off: set service.evaluation = true and restart")
+        return rt.evaluation
+
+    @app.post("/v1/eval/runs", status_code=status.HTTP_202_ACCEPTED)
+    async def start_eval(body: EvalRequest, rt: Runtime = Depends(authorize)) -> dict:
+        """Runs a dataset split through the current cascade in the background and scores it against the gold labels.
+        The labels are only used for scoring; the cascade sees each comment as a live site would send it."""
+        store = eval_store(rt)
+        if eval_running(rt):
+            raise HTTPException(status.HTTP_409_CONFLICT, "An evaluation is already running")
+        try:
+            examples = await asyncio.to_thread(load_split, body.dataset, body.split, body.limit)
+        except FileNotFoundError as error:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
+        config = rt.config.effective.model_dump() if rt.config else {"routing_policy": rt.pipeline.policy.name}
+        run_id = await asyncio.to_thread(
+            store.create, body.dataset, body.split, len(examples), rt.pipeline.versions.get("config", ""), config
+        )
+        rt.eval_run = run_id
+        rt.eval_task = asyncio.create_task(run_evaluation(rt.pipeline, store, run_id, examples))
+        rt.eval_task.add_done_callback(lambda t: t.cancelled() or t.exception())  # failures are stored with the run
+        return {"id": run_id, "n": len(examples)}
+
+    @app.get("/v1/eval/runs")
+    async def list_evals(rt: Runtime = Depends(authorize)) -> dict:
+        return {"items": await asyncio.to_thread(eval_store(rt).runs), "running": eval_running(rt)}
+
+    @app.get("/v1/eval/runs/{run_id}")
+    async def get_eval(run_id: str, rt: Runtime = Depends(authorize)) -> dict:
+        run = await asyncio.to_thread(eval_store(rt).run, run_id)
+        if run is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such evaluation run")
+        return run
+
+    @app.get("/v1/eval/runs/{run_id}/items")
+    async def eval_items(
+        run_id: str,
+        kind: Literal["all", "errors", "false_remove", "missed", "review", "escalated", "flips", "toxic"] = "errors",
+        limit: int = Query(50, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+        rt: Runtime = Depends(authorize),
+    ) -> dict:
+        total, items = await asyncio.to_thread(eval_store(rt).items, run_id, kind, limit, offset)
+        return {"total": total, "items": items}
+
+    @app.delete("/v1/eval/runs/{run_id}")
+    async def delete_eval(run_id: str, rt: Runtime = Depends(authorize)) -> dict:
+        store = eval_store(rt)
+        if eval_running(rt) == run_id:
+            rt.eval_task.cancel()
+            await asyncio.gather(rt.eval_task, return_exceptions=True)
+        if not await asyncio.to_thread(store.delete, run_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such evaluation run")
+        return {"deleted": run_id}
 
     # ── Live configuration ──────────────────────────────────────────────────────
 

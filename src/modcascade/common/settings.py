@@ -82,6 +82,9 @@ class ServiceSettings(BaseModel):
     store_max_rows: int = Field(default=10_000, ge=1)
     # Let the UI stream dataset comments through the cascade ("Load demo comments"). For local use, not production.
     demo_replay: bool = False
+    # The UI's Evaluation page: run a whole dataset split through the cascade and score it against the gold labels.
+    # For research, not production. Runs are stored next to `store` (in memory if that's unset).
+    evaluation: bool = False
 
 
 class Settings(BaseModel):

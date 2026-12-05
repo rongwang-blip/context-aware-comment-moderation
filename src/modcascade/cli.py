@@ -5,6 +5,7 @@
     modcascade serve     # the service and the moderator UI, at http://localhost:8000/ui/
     modcascade dev       # for UI work: the service with auto-reload plus the UI's dev server
     modcascade llm-check # call the configured LLM tier on sample comments and check its answers
+    modcascade evaluate  # a whole split through the cascade, scored against the gold labels
     modcascade replay    # stream dataset comments through a running service
 
 Research steps (training, prediction, sweeps) keep their own commands: see docs/usage.md.
@@ -31,6 +32,7 @@ device = "auto"
 store = "../results/moderation.db"          # decisions + comments for the UI (SQLite); wipe from the UI
 decision_log = "../results/decisions.jsonl" # append-only audit log
 demo_replay = true                          # the UI's "Load demo comments" button
+evaluation = true                           # the UI's Evaluation page (scores splits against gold labels)
 
 [[tasks]]
 name = "toxicity"
@@ -216,6 +218,50 @@ def llm_check(args: argparse.Namespace) -> None:
     sys.exit(1 if failed else 0)
 
 
+def evaluate(args: argparse.Namespace) -> None:
+    """Runs a split through the configured cascade and prints its scores; the run also shows on the Evaluation page."""
+    import asyncio
+    import json
+
+    from modcascade.common.settings import load_settings
+    from modcascade.service.app import _build_runtime
+    from modcascade.service.evaluation import EvaluationStore, load_split, run_evaluation
+
+    path = Path(args.config).resolve()
+    settings = load_settings(path)
+
+    async def run() -> tuple[str, dict]:
+        rt = await _build_runtime(settings, path)
+        store = EvaluationStore(settings.service.store or ":memory:")
+        try:
+            examples = load_split("ccc", args.split, args.limit)
+            config = rt.config.effective.model_dump() if rt.config else {}
+            run_id = store.create("ccc", args.split, len(examples), rt.pipeline.versions.get("config", ""), config)
+            print(f"Evaluating {len(examples)} {args.split} comments (configuration {rt.pipeline.versions.get('config')})…")
+            return run_id, await run_evaluation(rt.pipeline, store, run_id, examples)
+        finally:
+            store.close()
+            await rt.scorer.batcher.stop()
+            if rt.llm is not None:
+                await rt.llm.aclose()
+
+    run_id, m = asyncio.run(run())
+    pct = lambda x: "–" if x is None else f"{100 * x:.1f}%"  # noqa: E731
+    print(f"""
+comments            {m['n']} ({m['toxic']} toxic)
+sent to the LLM     {m['escalated']} ({pct(m['escalation_rate'])}), {m['llm_calls']} LLM calls
+sent to review      {m['review']} ({pct(m['review_rate'])})
+decided by          {m['decided_by']}
+auto-decided        coverage {pct(m['auto']['coverage'])}, accuracy {pct(m['auto']['accuracy'])}, macro-F1 {m['auto']['macro_f1'] or 0:.3f}
+macro-F1            fast tier alone {m['macro_f1_fast_only']:.3f} · cascade + oracle review {m['macro_f1_oracle']:.3f}
+fast-tier errors    {m['fast_errors']}, escalated {pct(m['fast_errors_escalated'])} (context-flip ones {pct(m['context_errors_escalated'])})
+""")
+    out = schema.RESULTS_DIR / "evaluation" / f"{args.split}-{run_id}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(m, indent=2) + "\n")
+    print(out)
+
+
 def replay(args: argparse.Namespace) -> None:
     import asyncio
 
@@ -258,6 +304,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--text", help="judge this comment instead of the samples")
     p.add_argument("--parent", help="with --text: its parent comment")
     p.set_defaults(run=llm_check)
+
+    p = commands.add_parser("evaluate", help="run a split through the cascade and score it against the gold labels")
+    p.add_argument("--config", default=str(CONFIG))
+    p.add_argument("--split", default="validation", choices=schema.SPLITS)
+    p.add_argument("--limit", type=int, help="only the first N comments")
+    p.set_defaults(run=evaluate)
 
     p = commands.add_parser("replay", help="stream dataset comments through a running service")
     p.add_argument("--url", default="http://localhost:8000")

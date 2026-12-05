@@ -1,4 +1,4 @@
-import { BookOpen, KeyRound, ListChecks, Monitor, Moon, Settings2, ShieldCheck, Sun } from "lucide-react";
+import { BookOpen, FlaskConical, KeyRound, ListChecks, Monitor, Moon, Settings2, ShieldCheck, Sun } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, apiKey } from "@/api";
@@ -12,24 +12,27 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ThemeProvider, useTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import ConfigPage from "@/pages/Config";
+import EvaluationPage from "@/pages/Evaluation";
 import ModerationPage from "@/pages/Moderation";
 import type { Info } from "@/types";
 
 // The docs page brings the markdown renderer: load it only when it's opened
 const DocsPage = lazy(() => import("@/pages/Docs"));
 
-type Page = { name: "moderation" } | { name: "config" } | { name: "docs"; doc: string };
+type Page = { name: "moderation" } | { name: "evaluation" } | { name: "config" } | { name: "docs"; doc: string };
 
-/** Hash routes, so the service serves one static page: #/moderation, #/config, #/docs/<name> */
+/** Hash routes, so the service serves one static page: #/moderation, #/evaluation, #/config, #/docs/<name> */
 function parseHash(): Page {
   const [, page, doc] = window.location.hash.split("/");
   if (page === "config") return { name: "config" };
+  if (page === "evaluation") return { name: "evaluation" };
   if (page === "docs") return { name: "docs", doc: doc || "usage" };
   return { name: "moderation" };
 }
 
 const nav = [
   { name: "moderation", label: "Moderation", href: "#/moderation", icon: ListChecks },
+  { name: "evaluation", label: "Evaluation", href: "#/evaluation", icon: FlaskConical },
   { name: "config", label: "Configuration", href: "#/config", icon: Settings2 },
   { name: "docs", label: "Docs", href: "#/docs/usage", icon: BookOpen },
 ] as const;
@@ -103,6 +106,7 @@ function Shell() {
 
       <main className="mx-auto max-w-[1600px] p-5">
         {page.name === "moderation" && <ModerationPage info={info} onStatus={setStatus} />}
+        {page.name === "evaluation" && <EvaluationPage info={info} />}
         {page.name === "config" && <ConfigPage connected={status.ok} onApplied={connect} />}
         {page.name === "docs" && (
           <Suspense fallback={<p className="p-10 text-center text-sm text-muted-foreground">Loading…</p>}>

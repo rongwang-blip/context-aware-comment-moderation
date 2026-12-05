@@ -153,6 +153,9 @@ class Decision(BaseModel):
 | PUT | `/v1/config` | saves new live settings (a `RuntimeConfig`) as an override and applies them to the next batch |
 | POST | `/v1/config/reset`, `/v1/config/reload` | drop the override; re-read the config file from disk |
 | GET | `/v1/config/history` | recent configuration changes |
+| POST | `/v1/eval/runs` | `{"split": "validation"}`: runs the split through the cascade and scores it against gold labels (with `service.evaluation = true`) |
+| GET | `/v1/eval/runs`, `/v1/eval/runs/{id}`, `/v1/eval/runs/{id}/items?kind=errors` | runs with their metrics; a run's decisions, filtered |
+| DELETE | `/v1/eval/runs/{id}` | deletes a run, cancelling it if it's running |
 | GET | `/v1/docs`, `/v1/docs/{name}` | the README and `docs/*.md`, for the UI's docs page (no key needed) |
 | GET | `/ui/` | the moderator UI (`/` redirects there) |
 | GET | `/healthz`, `/readyz` | liveness and readiness |
@@ -167,8 +170,13 @@ MODERATION_CONFIG=config/moderation.toml uvicorn modcascade.service.app:app --wo
 
 ## Moderator UI
 
-The UI is a React + Tailwind app in `ui/`, built into `src/modcascade/service/static/` and served by the service. It
-has three pages: Moderation, Configuration and Docs.
+The UI is a React + Tailwind + shadcn/ui app in `ui/`, built into `src/modcascade/service/static/` and served by the
+service. It has four pages: Moderation, Evaluation, Configuration and Docs.
+
+**Evaluation** ([service/evaluation.py](../src/modcascade/service/evaluation.py)): a run puts a whole split through the
+pipeline with `record=False`, so nothing reaches the moderation store. It stores each decision with its gold label in
+SQLite, then computes the metrics. Labels are joined only after the decision, so they can't influence it (decision log
+D07). The same code backs `modcascade evaluate`.
 
 **Live configuration** ([service/config.py](../src/modcascade/service/config.py)): `RuntimeConfig` holds the settings
 that can change without reloading models. The config file is the base, and edits from the UI are stored in SQLite as an

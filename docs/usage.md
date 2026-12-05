@@ -12,6 +12,7 @@ Everything you run in this repo, in one place. How it works: [architecture.md](a
 | **Run the backend and the UI** | `uv run modcascade serve`, then open http://localhost:8000/ui/ |
 | Work on the UI (hot reload) | `uv run modcascade dev`, then open http://localhost:5173/ui/ |
 | Check the LLM tier | `uv run modcascade llm-check` |
+| Score the cascade on a split | `uv run modcascade evaluate --split validation`, or the UI's **Evaluation** page |
 | Tests | `uv run pytest` |
 
 The backend and frontend run as **one server**. `modcascade serve` serves the API and the built UI together; Node is
@@ -54,9 +55,10 @@ modcascade serve                 # --port 8001 if 8000 is taken; --reload restar
 
 Open **http://localhost:8000/ui/**. From Windows with WSL, `localhost` works too.
 
-The UI has three pages:
+The UI has four pages:
 
 - **Moderation**: decisions, and each comment's path through the cascade.
+- **Evaluation**: a whole split through the cascade, scored against the gold labels.
 - **Configuration**: change the live settings.
 - **Docs**: this documentation, with its diagrams.
 
@@ -69,6 +71,36 @@ The UI has three pages:
 | Filters, search, **Live** | Narrow the list; auto-refresh |
 
 Decisions are stored in `results/moderation.db` (SQLite), so they survive restarts. Stop the service with Ctrl+C.
+
+### Evaluating against the gold labels
+
+The **Evaluation** page runs every comment of a split (validation, test or train) through the current cascade, then
+compares the decisions with the gold labels. Gold labels never enter the cascade: each comment goes in as a live site
+would send it, and its label only scores the decision afterwards. Runs don't add anything to the Moderation page.
+
+| Shown | Meaning |
+|---|---|
+| Sent to the LLM | how many comments the router escalated past the fast tier |
+| Sent to human review | how many the LLM was unsure of, or couldn't answer |
+| Auto-decided accuracy | accuracy on the comments the system decided itself, with their coverage |
+| Macro-F1, fast tier alone vs. cascade | review decisions get the gold label: an upper bound for idealized moderators |
+| Fast-tier errors escalated | of the fast tier's mistakes, the share the router sent on; the context-flip share is RQ2's measure |
+| Decisions vs. gold, by tier, context flips | a confusion matrix, each tier's accuracy, and the context-flip subset |
+| Comments | errors, false removals, missed, review, escalated or context flips; open one to see its path |
+
+Each run records the configuration revision it ran under. So you can change a threshold on the Configuration page,
+run again, and compare the runs. Tune on **validation**, and run **test** once for the report.
+
+The same evaluation, without the UI (it also shows on the page if the config has a `store`):
+
+```bash
+modcascade evaluate --split validation      # prints the scores; writes results/evaluation/<split>-<run>.json
+```
+
+The page needs `evaluation = true` under `[service]`; `modcascade setup` sets it. Leave it off in production.
+
+To stream comments into the **Moderation** page instead, e.g. a whole split:
+`modcascade replay --split test --n 100000 --batch 64 --delay 0`.
 
 ### Changing settings while it runs
 

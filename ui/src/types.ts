@@ -64,6 +64,7 @@ export interface Info {
   llm_enabled: boolean;
   store: { persistent: boolean; count: number };
   demo: { enabled: boolean; running: boolean };
+  evaluation: { enabled: boolean; running: string | null };
 }
 
 export interface HumanSettings {
@@ -102,4 +103,53 @@ export interface ConfigChange {
   action: string;
   revision: string;
   runtime: RuntimeConfig;
+}
+
+export interface TierRow {
+  n: number;
+  accuracy: number | null;
+  false_removes: number;
+  missed: number;
+}
+
+export interface EvalMetrics {
+  n: number;
+  toxic: number;
+  escalated: number;
+  escalation_rate: number;
+  llm_calls: number;
+  llm_tokens_per_comment: number;
+  review: number;
+  review_rate: number;
+  decided_by: Partial<Record<Tier, number>>;
+  confusion: { toxic: Record<Action, number>; not_toxic: Record<Action, number> };
+  auto: { coverage: number; accuracy: number | null; macro_f1: number | null };
+  macro_f1_fast_only: number;
+  macro_f1_oracle: number;
+  fast_errors: number;
+  fast_errors_escalated: number | null;
+  context_errors_escalated: number | null;
+  tiers: Record<Tier, TierRow>;
+  flips: { n: number; toxic?: number; macro_f1_fast_only?: number; macro_f1_oracle?: number; escalated?: number };
+  latency_ms_median: number;
+}
+
+export interface EvalRun {
+  id: string;
+  created_at: string;
+  dataset: string;
+  split: "train" | "validation" | "test";
+  status: "running" | "done" | "failed" | "cancelled" | "interrupted";
+  n_total: number;
+  n_done: number;
+  revision: string | null;
+  config: Partial<RuntimeConfig> | null;
+  metrics: EvalMetrics | null;
+  error: string | null;
+}
+
+export interface EvalItem extends Item {
+  gold: number;
+  flip: boolean;
+  error: "" | "false_remove" | "missed";
 }

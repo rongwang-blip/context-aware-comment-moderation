@@ -192,6 +192,7 @@ class ConfigManager:
                 "max_wait_ms": base.service.max_wait_ms,
                 "store": str(base.service.store) if base.service.store else None,
                 "decision_log": str(base.service.decision_log) if base.service.decision_log else None,
+                "evaluation": base.service.evaluation,
                 "llm": {"enabled": base.llm.enabled, "factory": base.llm.factory, "timeout_s": base.llm.timeout_s},
                 "api_key_required": None,  # filled in by the service, which knows; the key itself is never shown
             },
@@ -205,7 +206,8 @@ def restart_needed(old: Settings, new: Settings) -> list[str]:
         changed.append("tasks / models")
     if old.routing.context_model != new.routing.context_model:
         changed.append("routing.context_model")
-    for field in ("device", "max_batch_size", "max_wait_ms", "api_key_env", "decision_log", "store", "store_max_rows"):
+    for field in ("device", "max_batch_size", "max_wait_ms", "api_key_env", "decision_log", "store", "store_max_rows",
+                  "evaluation"):
         if getattr(old.service, field) != getattr(new.service, field):
             changed.append(f"service.{field}")
     if old.llm != new.llm:
