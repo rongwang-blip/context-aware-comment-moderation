@@ -1,0 +1,123 @@
+# Experiments
+
+What we compare, how each number is produced, and what has been run so far. The commands are in
+[usage.md](usage.md); how the system works is in [architecture.md](architecture.md).
+
+## Questions
+
+- **RQ1 (frontier):** how do the fast tier alone, the LLM alone and the cascade compare on accuracy versus cost?
+- **RQ2 (routing):** at the same escalation budget, does routing on confidence *plus* context sensitivity send more of
+  the fast tier's context-dependent errors to the LLM than routing on confidence alone?
+- **RQ3 (context):** how much does the LLM gain from seeing the parent comment, and is it worth the extra tokens?
+
+## Data: what each split is for
+
+The CCC split is frozen (decision log D10); every comment has a with-context gold label and a context-flip flag.
+
+| Split | Comments | Toxic | Context flips | Used for |
+|---|---:|---:|---:|---|
+| train | 5,584 | 63 | 291 | training the context-sensitivity model (and the CCC-trained classifier baselines) |
+| validation | 1,950 | 22 | 101 | everything that is tuned: calibration temperature, context weight, escalation threshold, LLM prompt, LLM uncertainty threshold |
+| test | 2,216 | 25 | 116 | the reported numbers, run once with everything frozen |
+
+With about 25 toxic comments per split, one comment moves recall by ~4 points. Every reported number has a 95%
+bootstrap interval, and comparisons between systems use **paired** intervals (both scored on the same resamples).
+
+## Systems compared
+
+| System | Who decides | What it costs | Status |
+|---|---|---|---|
+| **Always allow** (trivial baseline) | nobody | nothing | macro-F1 0.497 on any split |
+| **Fast tier only**: `toxic-bert`, calibrated | the classifier, at p ≥ 0.5 | one BERT-base forward pass | ✓ |
+| Fast tier ablations: DeBERTa trained on CCC; `toxic-bert` fine-tuned on CCC | the classifier | same | ✓ (both worse; see results) |
+| **LLM only**: every comment to the LLM, per model × context condition | the LLM | tokens for *every* comment | needs LLM runs |
+| **Cascade, random routing**: escalate a random B% | fast tier, then LLM | tokens for B% | ✓ (the floor any policy must beat) |
+| **Cascade, confidence routing**: escalate the B% the classifier is least sure of | fast tier, then LLM | tokens for B% | ✓ with ideal review; LLM pending |
+| **Cascade, confidence + context routing** (RQ2) | fast tier, then LLM | tokens for B% | ✓ with ideal review; LLM pending |
+| **Cascade + human review**: the LLM's least sure verdicts go to a moderator | fast tier, LLM, then human | tokens for B% + human time for k% | needs LLM runs |
+
+Each cascade is run at several budgets B (5, 10, 15, 20, 30%). That traces a curve, not a single point, and those
+curves are RQ1's frontier.
+
+Two variants appear throughout:
+
+- **with ideal review**: escalated comments get their gold label. This is an upper bound for what the second tier can
+  add, and is what's reported while there are no LLM results.
+- **with the real LLM**: escalated comments get the LLM's label.
+
+Human review is always an *idealized* oracle (decision log D16): an upper bound, not measured human accuracy.
+
+## Metrics
+
+- **Quality:** macro-F1 (primary), toxic precision, recall and F1, false positives and false negatives. Each is
+  reported on all comments and on the **context-flip** subset.
+- **Routing (RQ2):** the share of the fast tier's errors that were escalated, and the same for its errors on
+  context-flip comments (the main RQ2 measure). Also the errors left that nobody looks at again.
+- **Cost:**
+  - LLM calls per comment (= escalation rate) and tokens per comment
+  - dollars per 1,000 comments, from OpenRouter prices: at the time of writing DeepSeek V4.1 Flash costs $0.02 / $0.20
+    per million input / output tokens, and Qwen4 Max costs $1.43 / $4.28. With ~200 prompt tokens and a 1-token
+    answer, a full test pass costs about $0.01 on DeepSeek and $0.65 on Qwen.
+  - latency, and fast-tier throughput in comments/s per GPU (`modcascade.classifier.benchmark`).
+
+## How the cascade numbers are computed
+
+The LLM runs **once over the whole test set** for each model and context condition (`python -m llm.run`). Each run
+writes one prediction per comment, with its tokens. Every routing policy at every budget is then a lookup:
+
+- escalated comments take the LLM's label, the rest keep the classifier's label;
+- cost is the stored tokens of the escalated comments.
+
+So *LLM only* (B = 100%), every cascade, and all budgets come from the same few files, and comparisons at equal budget
+are exact (`python -m modcascade.routing.sweep --llm <file>`). The live service applies the same routing code
+(`routing/policies.py`); the Evaluation page re-runs a split through it end to end.
+
+## Procedure
+
+1. **Tune on validation:** calibration temperature, context weight (`routing.sweep` picks it), escalation threshold
+   for the target budget, the LLM prompt (frozen by now), the LLM uncertainty threshold.
+2. **Freeze** the configuration. Its revision id is recorded with every decision and evaluation run.
+3. **Run test once:** `routing.sweep` (all systems and budgets) and the Evaluation page or `modcascade evaluate --split
+   test` (the deployed configuration).
+4. **Report** with paired 95% intervals, on all comments and on the context-flip subset.
+
+## Results so far (test unless noted)
+
+**Fast tier** (validation, with-context labels):
+
+| Classifier | ROC-AUC | Avg. precision | Macro-F1 |
+|---|---:|---:|---:|
+| DeBERTa-v3-small trained on CCC | 0.744 | 0.040 | 0.497 |
+| `toxic-bert` as is, calibrated | **0.936** | **0.340** | **0.604** |
+| `toxic-bert` fine-tuned on CCC | 0.945 | 0.308 | 0.497 |
+
+**Where the fast tier goes wrong on test:** `toxic-bert` makes 95 false positives and 8 false negatives. 54 of the false
+positives are context flips: comments that look toxic alone but that annotators judged fine once they saw the parent.
+
+**RQ2: confidence + context (weight 1.5, tuned on validation) vs. confidence only, same budget.** Context model:
+DeBERTa-v3-small, Pearson 0.58 with the human labels on validation.
+
+| Budget | Context-flip errors escalated | Gain [95% CI] | Errors left unreviewed | Change [95% CI] |
+|---:|---|---|---|---|
+| 5% | 25% → 58% | **+32 pts [+19, +45]** | 59 → 54 | −5 [−18, +7] |
+| 10% | 63% → 78% | +15 pts [0, +30] | 28 → 21 | −7 [−18, +4] |
+| 15% | 81% → 90% | +8 pts [−2, +19] | — | −3 [−11, +5] |
+| 20% | 93% → 95% | +2 pts [−5, +10] | — | −2 [−7, +2] |
+
+At tight budgets, context-aware routing sends significantly more of the context-dependent errors to the second tier.
+The total number of errors left falls at every budget (−25% at 10%), but with 25 toxic test comments those intervals
+include zero. At 10% the cascade with ideal review reaches macro-F1 0.836, against 0.797 with confidence-only routing
+and 0.612 for the fast tier alone.
+
+## Still to run
+
+| What | Gives | Needs |
+|---|---|---|
+| LLM runs on **validation** for each model × {comment, parent} | the LLM uncertainty threshold for the human tier; prompt sanity check | an OpenRouter key; ~2k calls each |
+| LLM runs on **test**, same grid | LLM only, cascades with the real LLM, RQ3 | ~2.2k calls each (cheap, see costs) |
+| `routing.sweep --llm` for each LLM file | RQ1 frontier points, RQ2 with the real LLM | the runs above |
+| Throughput: `classifier.benchmark`, LLM latency from the run files | the cost axis | — |
+| Frontier plot (`eval/frontier.py`) | RQ1 figure | the sweeps |
+| Human-tier curve (`eval/human_tier.py`) | quality as the top k% least sure LLM verdicts go to a moderator | LLM runs with probabilities |
+| Error analysis | sarcasm, implicit insults, context dependence | the Evaluation page's comment browser |
+| Context model at full size (DeBERTa-v3-base, Great Lakes), then re-tune on validation | possibly stronger RQ2 | optional |

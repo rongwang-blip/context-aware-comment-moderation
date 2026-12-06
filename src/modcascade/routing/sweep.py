@@ -55,6 +55,9 @@ def evaluate(split: Split, mask: np.ndarray, llm: dict | None) -> dict:
         "context_errors_captured": captured(mask, split.errors & split.flip),
         "flips_escalated": captured(mask, split.flip),
         "macro_f1_classifier": macro_f1(split.labels, split.predicted),
+        # The fast tier's errors that nobody looks at again: not escalated (escalated ones get a second judgment)
+        "false_positives_left": int((split.errors & (split.predicted == 1) & ~mask).sum()),
+        "false_negatives_left": int((split.errors & (split.predicted == 0) & ~mask).sum()),
         # An upper bound: every escalated comment gets its gold label
         "macro_f1_oracle": macro_f1(split.labels, np.where(mask, split.labels, split.predicted)),
     }
@@ -73,6 +76,47 @@ def evaluate(split: Split, mask: np.ndarray, llm: dict | None) -> dict:
             row["flip_macro_f1_llm"] = macro_f1(split.labels[split.flip], final[split.flip])
         row["llm_tokens_per_comment"] = float((tokens * mask).sum() / len(mask))
     return row
+
+
+def paired_gain(split: Split, mask: np.ndarray, baseline: np.ndarray, resamples: int = 2000, seed: int = 0) -> dict:
+    """How much `mask` beats `baseline` on the same comments, with 95% paired-bootstrap intervals.
+
+    Both escalation sets are fixed; the comments are resampled, and each metric's difference is recomputed on the same
+    resample for both policies. An interval above zero means the gain is more than resampling noise.
+    """
+    from modcascade.service.evaluation import _macro_f1_rows
+
+    rng = np.random.default_rng(seed)
+    n = len(split.labels)
+    idx = rng.integers(0, n, size=(resamples, n))
+    context_errors = (split.errors & split.flip)[idx]
+
+    def share(escalated: np.ndarray) -> np.ndarray:
+        hit = (escalated[idx] & context_errors).sum(1)
+        total = context_errors.sum(1)
+        return np.where(total > 0, hit / np.maximum(total, 1), np.nan)
+
+    def oracle_f1(escalated: np.ndarray) -> np.ndarray:
+        final = np.where(escalated, split.labels, split.predicted)
+        return _macro_f1_rows(split.labels[idx], final[idx])
+
+    def summary(a: np.ndarray, b: np.ndarray, point: float) -> dict:
+        diff = (a - b)[~np.isnan(a - b)]
+        return {"gain": point, "ci": [float(np.percentile(diff, 2.5)), float(np.percentile(diff, 97.5))]}
+
+    def left(escalated: np.ndarray) -> np.ndarray:
+        return (split.errors & ~escalated)[idx].sum(1).astype(float)
+
+    errors = split.errors & split.flip
+    return {
+        "errors_left": summary(left(mask), left(baseline), float((split.errors & ~mask).sum() - (split.errors & ~baseline).sum())),
+        "context_errors_captured": summary(share(mask), share(baseline), captured(mask, errors) - captured(baseline, errors)),
+        "macro_f1_oracle": summary(
+            oracle_f1(mask), oracle_f1(baseline),
+            macro_f1(split.labels, np.where(mask, split.labels, split.predicted))
+            - macro_f1(split.labels, np.where(baseline, split.labels, split.predicted)),
+        ),
+    }
 
 
 def tune_weight(dev: Split, budgets, weights) -> float:
@@ -123,6 +167,8 @@ def main() -> None:
             row["test_rate_at_threshold"] = float((test.scores(policy) >= threshold).mean())
             if isinstance(policy, ConfidencePlusContext):
                 row["context_weight"] = policy.weight
+                baseline = top_k_mask(test.scores(ConfidenceOnly()), budget)
+                row["vs_confidence_only"] = paired_gain(test, top_k_mask(test.scores(policy), budget), baseline)
             rows.append(row)
 
     out = schema.RESULTS_DIR / "routing" / f"{args.dataset}_sweep.jsonl"
@@ -133,6 +179,14 @@ def main() -> None:
     print(f"{'policy':<24} {'budget':>6} " + " ".join(f"{c:>24}" for c in columns))
     for row in rows:
         print(f"{row['policy']:<24} {row['budget']:>6.2f} " + " ".join(f"{row.get(c, float('nan')):>24.3f}" for c in columns))
+    gains = [r for r in rows if "vs_confidence_only" in r]
+    if gains:
+        print("\nconfidence + context vs. confidence only, same budget (paired bootstrap, 95% CI):")
+        print(f"{'budget':>6}  {'context errors escalated':>32}  {'errors left unreviewed':>32}  {'macro-F1 (oracle review)':>32}")
+        for r in gains:
+            g = r["vs_confidence_only"]
+            cell = lambda m: f"{g[m]['gain']:+.3f} [{g[m]['ci'][0]:+.3f}, {g[m]['ci'][1]:+.3f}]"  # noqa: E731
+            print(f"{r['budget']:>6.2f}  {cell('context_errors_captured'):>32}  {cell('errors_left'):>32}  {cell('macro_f1_oracle'):>32}")
     print(f"\n{out}\ncontext weight tuned on dev: {weight}")
 
     deploy = policies[-1]
