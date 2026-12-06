@@ -2,7 +2,7 @@
 
     python -m modcascade.eval.frontier --split test
     python -m modcascade.eval.frontier --split test \\
-        --llm results/llm/deepseek-v4.1-flash-1017/ccc/parent.jsonl --llm results/llm/qwen4-max/ccc/parent.jsonl \\
+        --llm results/llm/deepseek-v4.1-flash-1017/ccc/test/parent.jsonl --llm results/llm/qwen4-max/ccc/test/parent.jsonl \\
         --price deepseek-v4.1-flash-1017=0.02,0.20 --price qwen4-max=1.425,4.275
 
 Each routing policy is swept over escalation budgets from 0% (the fast tier alone) to 100% (every comment goes to the
@@ -168,8 +168,8 @@ def main() -> None:
     curves = []
     for n, (path, llm) in enumerate(sources):
         second, tokens, mode = second_tier(split, llm)
-        source = "ideal" if path is None else f"{path.parent.parent.name} / {path.stem}"
-        price = prices.get(path.parent.parent.name) if path is not None else None
+        source = "ideal" if path is None else f"{schema.llm_file_model(path)} / {path.stem}"
+        price = prices.get(schema.llm_file_model(path)) if path is not None else None
         for name, policy in policies.items():
             scores = split.scores(policy)
             points = sweep_policy(split, lambda b, s=scores: top_k_mask(s, b), second, tokens, BUDGETS,
@@ -206,7 +206,7 @@ def main() -> None:
         "curves": curves,
         "frontier": pareto(all_points),
     }
-    name = args.name or f"{args.split}_" + ("ideal" if not args.llm else "_".join(f"{p.parent.parent.name}-{p.stem}" for p in args.llm))
+    name = args.name or f"{args.split}_" + ("ideal" if not args.llm else "_".join(f"{schema.llm_file_model(p)}-{p.stem}" for p in args.llm))
     out = schema.RESULTS_DIR / "frontier" / f"{name}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2) + "\n")

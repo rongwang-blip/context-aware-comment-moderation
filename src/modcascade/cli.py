@@ -45,6 +45,10 @@ llm_policy = "{policy_file}"
 policy = "{policy}"
 {context}
 
+{llm}
+"""
+
+LLM_SINGLE = """\
 # The LLM tier for escalated comments (llm/README.md). Until it's on, escalations go to human review.
 # To try the cascade end to end without a model: factory = "modcascade.routing.fake_llm:create"
 [llm]
@@ -55,8 +59,33 @@ timeout_s = 30
 [llm.options]
 base_url = "http://localhost:8001/v1"   # the vLLM server (llm/serve.sh)
 model = "openai/gpt-oss-safeguard-20b"
-context = "parent"                      # how much thread context to show: comment | parent | thread
+context = "parent"                      # how much thread context to show: comment | parent | thread"""
+
+LLM_PROFILES = """\
+# The LLM tier for escalated comments: pick a model on the Configuration page (llm/README.md). Profiles calling
+# OpenRouter need OPENROUTER_API_KEY in the environment of `modcascade serve`. Until one is on, escalations go to review.
+[llm]
+profile = "disabled"
 """
+
+# Labels for the selector, by model id; other profiles show their model id
+KNOWN_MODELS = {"deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash", "qwen/qwen4-max": "Qwen4 Max"}
+
+
+def llm_section() -> str:
+    """The config's LLM part: the pilot profiles in config/ if there are any, else a single (off) tier."""
+    import tomllib
+
+    blocks = []
+    for path in sorted(CONFIG.parent.glob("moderation.*-pilot.toml")):
+        try:
+            model = str(tomllib.loads(path.read_text()).get("llm", {}).get("options", {}).get("model", ""))
+        except tomllib.TOMLDecodeError:
+            continue
+        name = path.name.removeprefix("moderation.").removesuffix(".toml")
+        label = next((v for k, v in KNOWN_MODELS.items() if model.startswith(k)), model or name)
+        blocks.append(f'\n[[llm.profiles]]\nname = "{name}"\nlabel = "{label}"\nfile = "{path.name}"\n')
+    return LLM_PROFILES + "".join(blocks) if blocks else LLM_SINGLE
 
 
 def _relative(path: Path) -> str:
@@ -83,9 +112,12 @@ def fit_config(model: Path, context_model: Path | None, weight: float, budget: f
         "# Add a context model (python -m modcascade.classifier.train --task context_sensitivity ...) and rerun\n"
         "# `modcascade setup --context-model PATH --force` for confidence + context routing."
     )
+    policy_file = schema.REPO_ROOT / "llm" / "policies" / "toxicity-pilot.md"
+    if not policy_file.is_file():
+        policy_file = schema.REPO_ROOT / "llm" / "policies" / "toxicity.md"
     return CONFIG_TEMPLATE.format(
         model=_relative(model), threshold=threshold, budget=budget, policy=policy.name, context=context,
-        policy_file=_relative(schema.REPO_ROOT / "llm" / "policies" / "toxicity.md"),
+        policy_file=_relative(policy_file), llm=llm_section(),
     )
 
 
@@ -106,6 +138,8 @@ def setup(args: argparse.Namespace) -> None:
     else:
         print(f"Fast tier: {_relative(FAST_TIER)} ready")
 
+    train_context_model(args)
+
     if CONFIG.exists() and not args.force:
         print(f"Config: {CONFIG} exists (--force rewrites it)")
     else:
@@ -114,6 +148,30 @@ def setup(args: argparse.Namespace) -> None:
         CONFIG.write_text(fit_config(FAST_TIER, context, args.context_weight, args.budget))
         print(f"Config: wrote {CONFIG}" + ("" if context else " (confidence-only routing: no context model yet)"))
     print("\nNext: modcascade serve")
+
+
+def train_context_model(args: argparse.Namespace) -> None:
+    """Trains the context-sensitivity model if it's missing, when a GPU makes that quick (~15 minutes)."""
+    import subprocess
+
+    if args.context_model or (CONTEXT_MODEL / "moderation_card.json").is_file():
+        print(f"Context model: {_relative(args.context_model or CONTEXT_MODEL)} ready")
+        return
+    command = [sys.executable, "-m", "modcascade.classifier.train", "--task", "context_sensitivity",
+               "--dataset", "ccc", "--base-model", args.context_base_model, "--out", str(CONTEXT_MODEL),
+               "--epochs", "3", "--batch-size", "16"]
+    if args.skip_context_model:
+        print("Context model: skipped (--skip-context-model); routing will be confidence only")
+        return
+    import torch
+
+    if not torch.cuda.is_available():
+        print("Context model: missing, and there's no GPU (training on CPU takes hours). Train it on a GPU with:\n  uv run python "
+              + " ".join(command[1:]).replace(str(schema.REPO_ROOT) + "/", "")
+              + "\nUntil then, routing is confidence only.")
+        return
+    print(f"Training the context-sensitivity model ({args.context_base_model}, 3 epochs, ~15 minutes on a GPU)…")
+    subprocess.run(command, check=True)
 
 
 def serve(args: argparse.Namespace) -> None:
@@ -305,7 +363,10 @@ def main(argv: list[str] | None = None) -> None:
     p = commands.add_parser("setup", help="prepare data, the fast tier and a config")
     p.add_argument("--fast-tier", default="unitary/toxic-bert", help="Hub classifier to import as the fast tier")
     p.add_argument("--context-model", type=Path, help=f"context-sensitivity model (default: {_relative(CONTEXT_MODEL)} if present)")
-    p.add_argument("--context-weight", type=float, default=0.5)
+    p.add_argument("--context-weight", type=float, default=1.5, help="tuned on validation by routing.sweep")
+    p.add_argument("--context-base-model", default="microsoft/deberta-v3-small",
+                   help="the encoder the context model is trained from")
+    p.add_argument("--skip-context-model", action="store_true", help="don't train the context model if it's missing")
     p.add_argument("--budget", type=float, default=0.1, help="share of comments to escalate past the fast tier")
     p.add_argument("--force", action="store_true", help="rewrite an existing config")
     p.set_defaults(run=setup)

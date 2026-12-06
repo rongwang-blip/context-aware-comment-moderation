@@ -91,6 +91,17 @@ are exact (`python -m modcascade.routing.sweep --llm <file>`). The live service 
 | `toxic-bert` as is, calibrated | **0.936** | **0.340** | **0.604** |
 | `toxic-bert` fine-tuned on CCC | 0.945 | 0.308 | 0.497 |
 
+**Fast-tier cost** (`modcascade.classifier.benchmark`, laptop RTX A2000 4 GB, test comments):
+
+| Model | 1 at a time | batch 16 | batch 64 |
+|---|---:|---:|---:|
+| `toxic-bert` | 63/s | 440/s | 455/s |
+| context model (DeBERTa-v3-small, comment + parent) | 42/s | 357/s | 405/s |
+| **fast tier (both, in sequence)** | 25/s | 197/s | **214/s** |
+
+Every comment runs through both models, so the fast tier's throughput is the combination. The models have no
+per-call price; their cost is the GPU time. A datacenter GPU would be several times faster.
+
 **Where the fast tier goes wrong on test:** `toxic-bert` makes 95 false positives and 8 false negatives. 54 of the false
 positives are context flips: comments that look toxic alone but that annotators judged fine once they saw the parent.
 
@@ -142,7 +153,7 @@ With LLM files (one curve per model × context condition):
 
 ```bash
 python -m modcascade.eval.frontier --split test \
-    --llm results/llm/deepseek-v4.1-flash-1017/ccc/parent.jsonl --llm results/llm/qwen4-max/ccc/parent.jsonl \
+    --llm results/llm/deepseek-v4.1-flash-1017/ccc/test/parent.jsonl --llm results/llm/qwen4-max/ccc/test/parent.jsonl \
     --price deepseek-v4.1-flash-1017=0.02,0.20 --price qwen4-max=1.425,4.275
 ```
 
@@ -179,7 +190,40 @@ It also reports how well the model's uncertainty separates the cascade's wrong d
 - The router's score is a weak guide *within* the escalated set (AUC 0.61): the model curve is only a little above
   random. The oracle could fix every error in the set after 4%.
 - With the LLM, the curve answers the real question: whether the LLM's uncertainty puts its own mistakes first. Run it
-  for each LLM file: `python -m modcascade.eval.human_tier --split test --llm results/llm/<model>/ccc/parent.jsonl`.
+  for each LLM file: `python -m modcascade.eval.human_tier --split test --llm results/llm/<model>/ccc/test/parent.jsonl`.
+
+## Running the LLM experiments
+
+The prompt, the parser and the two OpenRouter profiles are on `main`, so anyone with an OpenRouter key can run these.
+
+1. **Get a key and keep it out of git.** Create one at openrouter.ai and export it in the shell that runs the
+   commands: `export OPENROUTER_API_KEY=...`. Never put it in a config file; `llm/.env` is gitignored if you keep it
+   there.
+2. **Check each model once.** This makes one call per sample comment and confirms that the label probabilities come
+   back:
+   ```bash
+   uv run modcascade llm-check --config config/moderation.deepseek-pilot.toml
+   uv run modcascade llm-check --config config/moderation.qwen4-pilot.toml
+   ```
+   "reasoning is empty" is expected: these profiles answer with a single token.
+3. **Run validation first, then test.** Each command covers one model, one split and one context condition, and an
+   interrupted run resumes where it stopped:
+   ```bash
+   for profile in deepseek qwen4; do
+     for split in validation test; do
+       for condition in comment parent; do
+         uv run python -m llm.run --config config/moderation.$profile-pilot.toml --split $split --condition $condition
+       done
+     done
+   done
+   ```
+   That's 8 runs, about 16,700 calls in all. At current prices it costs roughly $0.05 for DeepSeek and $3 for Qwen.
+   Each run writes `results/llm/<model>/ccc/<split>/<condition>.jsonl`.
+4. **Tune the human tier on validation:** `python -m modcascade.eval.human_tier --split validation --llm <validation
+   file>`. Choose the LLM uncertainty threshold there, then freeze the config.
+5. **Report on test:** the sweep, the frontier and the human-tier curve, each with the test files (commands above).
+
+`results/` is gitignored. If one person runs these, share the `results/llm/` folder rather than rerunning.
 
 ## Still to run
 
@@ -188,7 +232,7 @@ It also reports how well the model's uncertainty separates the cascade's wrong d
 | LLM runs on **validation** for each model × {comment, parent} | the LLM uncertainty threshold for the human tier; prompt sanity check | an OpenRouter key; ~2k calls each |
 | LLM runs on **test**, same grid | LLM only, cascades with the real LLM, RQ3 | ~2.2k calls each (cheap, see costs) |
 | `routing.sweep --llm` for each LLM file | RQ1 frontier points, RQ2 with the real LLM | the runs above |
-| Throughput: `classifier.benchmark`, LLM latency from the run files | the cost axis | — |
+| LLM latency from the run files | the LLM side of the cost axis (fast-tier throughput is done) | the LLM runs |
 | Frontier **with the LLM** (`eval/frontier.py --llm`) | RQ1 with real LLM accuracy and dollar cost | the LLM test runs (the ideal-tier frontier is done) |
 | Human-tier curve **with the LLM** (`eval/human_tier.py --llm`) | whether the LLM's uncertainty puts its own errors first | LLM runs with probabilities (the no-LLM curve is done) |
 | Error analysis | sarcasm, implicit insults, context dependence | the Evaluation page's comment browser |

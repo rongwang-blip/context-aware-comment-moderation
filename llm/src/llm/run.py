@@ -4,7 +4,7 @@
     uv run python -m llm.run --condition comment --split test
 
 Uses the live tier's code (tier.py, prompts.py) with the service config's [llm.options], so the experiments measure
-what the service does. Writes results/llm/<model>/<dataset>/<condition>.jsonl in modcascade.common.schema's
+what the service does. Writes results/llm/<model>/<dataset>/<split>/<condition>.jsonl, in modcascade.common.schema's
 LLM_PRED_FIELDS, which `python -m modcascade.routing.sweep --llm <file>` and the frontier plots read.
 Rerunning skips comments already in the file, so an interrupted run resumes.
 """
@@ -30,12 +30,15 @@ async def run(args: argparse.Namespace) -> Path:
     tier = create(settings, context=args.condition)
     task = next(t for t in settings.tasks if t.name == args.task)
     model_name = tier.model.rsplit("/", 1)[-1]
-    out = schema.llm_pred_path(model_name, args.dataset, args.condition)
+    out = schema.llm_pred_path(model_name, args.dataset, args.condition, args.split)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     done = {json.loads(line)["id"] for line in out.open()} if out.exists() else set()
     examples = [e for e in schema.iter_examples(args.dataset, args.split) if e["id"] not in done][: args.limit]
     print(f"{len(examples)} comments to judge ({len(done)} already in {out})")
+    if not examples:
+        await tier.aclose()
+        return out
 
     slots = asyncio.Semaphore(args.concurrency)
     lock = asyncio.Lock()

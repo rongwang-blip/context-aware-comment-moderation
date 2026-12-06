@@ -79,7 +79,7 @@ Field names live in [schema.py](src/modcascade/common/schema.py). All files are 
 
 `id`, `p_positive` (calibrated), `confidence` (= max(p, 1-p)), `context_sensitivity` (CCC; null otherwise), `latency_ms`
 
-**LLM predictions:** `results/llm/{model}/{dataset}/{condition}.jsonl`
+**LLM predictions:** `results/llm/{model}/{dataset}/{split}/{condition}.jsonl`
 
 `id`, `label`, `p_positive` (from label-token logprob), `agreement` (fraction of samples matching `label`; null if not sampled), `reasoning`, `prompt_tokens`, `completion_tokens`, `latency_ms`
 

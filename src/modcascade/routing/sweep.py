@@ -2,7 +2,7 @@
 the LLM?
 
     python -m modcascade.routing.sweep --dataset ccc
-    python -m modcascade.routing.sweep --dataset ccc --llm results/llm/gpt-oss-safeguard-20b/ccc/parent.jsonl
+    python -m modcascade.routing.sweep --dataset ccc --llm results/llm/gpt-oss-safeguard-20b/ccc/test/parent.jsonl
 
 Reads results/classifier/{dataset}_{dev,test}.jsonl (modcascade.classifier.predict) and, if given, an LLM prediction file. The
 context weight is tuned on dev and everything is reported on test. Uses modcascade.routing.policies, the same code the service

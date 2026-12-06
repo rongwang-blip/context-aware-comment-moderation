@@ -65,8 +65,14 @@ def classifier_pred_path(dataset: str, split: str) -> Path:
     return RESULTS_DIR / "classifier" / f"{dataset}_{split}.jsonl"
 
 
-def llm_pred_path(model: str, dataset: str, condition: str) -> Path:
-    return RESULTS_DIR / "llm" / model / dataset / f"{condition}.jsonl"
+def llm_pred_path(model: str, dataset: str, condition: str, split: str = "test") -> Path:
+    """results/llm/<model>/<dataset>/<split>/<condition>.jsonl: one file per model, split and context condition."""
+    return RESULTS_DIR / "llm" / model / dataset / split / f"{condition}.jsonl"
+
+
+def llm_file_model(path: Path) -> str:
+    """The model directory of an LLM prediction file (see llm_pred_path)."""
+    return path.parents[2].name
 
 
 def read_jsonl(path: Path) -> list[dict]:

@@ -196,12 +196,12 @@ uv run python -m llm.run --condition comment --split test
 uv run python -m llm.run --condition parent  --split test
 ```
 
-Each run writes `results/llm/<model>/ccc/<condition>.jsonl`, one row per comment. The fields are `id, label,
+Each run writes `results/llm/<model>/ccc/test/<condition>.jsonl`, one row per comment. The fields are `id, label,
 p_positive, agreement, reasoning, prompt_tokens, completion_tokens, latency_ms`
 ([schema.py](../src/modcascade/common/schema.py)). An interrupted run resumes where it stopped. Then:
 
 ```bash
-uv run python -m modcascade.routing.sweep --llm results/llm/gpt-oss-safeguard-20b/ccc/parent.jsonl
+uv run python -m modcascade.routing.sweep --llm results/llm/gpt-oss-safeguard-20b/ccc/test/parent.jsonl
 ```
 
 This gives final macro-F1 and LLM tokens per comment at each escalation budget (RQ1, RQ2). Comparing the `comment`

@@ -1,6 +1,6 @@
 """The human-tier curve: how good moderation gets as moderators review more of the cascade's least certain decisions.
 
-    python -m modcascade.eval.human_tier --split test --llm results/llm/<model>/ccc/parent.jsonl
+    python -m modcascade.eval.human_tier --split test --llm results/llm/<model>/ccc/test/parent.jsonl
     python -m modcascade.eval.human_tier --split test            # no LLM yet: moderators review the escalated comments
 
 The cascade: the fast tier decides every comment; the router escalates a budget of them (the same policy the service
@@ -236,7 +236,7 @@ def main() -> None:
     result["gain_reviewing_half_the_escalated"] = {"reviewed": half, **bootstrap_gain(c, half)}
 
     name = args.name or f"{args.split}_{args.policy}_{int(round(args.budget * 100))}pct_{c.mode}" + (
-        f"_{args.llm.parent.parent.name}_{args.llm.stem}" if args.llm else "")
+        f"_{schema.llm_file_model(args.llm)}_{args.llm.stem}" if args.llm else "")
     out = schema.RESULTS_DIR / "human_tier" / f"{name}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2) + "\n")

@@ -189,7 +189,7 @@ MODERATION_API_KEY=<a long random key> modcascade serve --host 0.0.0.0 --port 80
 | Context model | `python -m modcascade.classifier.train --task context_sensitivity --out models/context_sensitivity` | model folder |
 | Predictions | `python -m modcascade.classifier.predict --model models/toxic-bert --context-model models/context_sensitivity` | `results/classifier/ccc_{validation,test}.jsonl` |
 | Throughput | `python -m modcascade.classifier.benchmark --model models/toxic-bert` | `results/benchmarks/` |
-| Routing (RQ2) | `python -m modcascade.routing.sweep` (add `--llm results/llm/<model>/ccc/parent.jsonl`) | `results/routing/ccc_sweep.jsonl`, plus config lines for a budget |
+| Routing (RQ2) | `python -m modcascade.routing.sweep` (add `--llm results/llm/<model>/ccc/test/parent.jsonl`) | `results/routing/ccc_sweep.jsonl`, plus config lines for a budget |
 
 Every command takes `--help`. Training options worth knowing:
 
