@@ -109,6 +109,41 @@ The total number of errors left falls at every budget (−25% at 10%), but with 
 include zero. At 10% the cascade with ideal review reaches macro-F1 0.836, against 0.797 with confidence-only routing
 and 0.612 for the fast tier alone.
 
+## The human-tier curve
+
+**Question:** if moderators can review k% of all comments, how good does moderation get? And is the model's own
+uncertainty a good guide to which comments they should review?
+
+How it's computed (`python -m modcascade.eval.human_tier`):
+
+1. The cascade decides every comment of the split. The fast tier labels everything, the router escalates its budget
+   (10% by default, with the deployed policy), and with an LLM file the escalated comments take the LLM's label.
+2. Moderators review k% of all comments, chosen from the escalated ones, and give them the gold label: the idealized
+   moderator of decision log D16. Everything else keeps the cascade's decision.
+3. That gives one macro-F1 per k, and repeating it for k from 0 up to the escalation budget traces the curve.
+
+The order moderators review in is what's being tested, so three orders are drawn:
+
+| Order | Picks next | Meaning |
+|---|---|---|
+| **Model** | with an LLM: the verdict it's least sure of (comments it couldn't answer first); without: the highest escalation score | what a real system would do |
+| **Random** | any escalated comment (averaged over 50 orders) | the floor: uncertainty that doesn't beat it is useless |
+| **Oracle** | the best possible set for that k, knowing the labels | the ceiling. Not just "errors first": fixing a rare missed toxic comment raises macro-F1 more than fixing a false removal, so it searches the best mix. |
+
+It also reports how well the model's uncertainty separates the cascade's wrong decisions from its right ones (an AUC:
+0.5 is random, 1.0 is perfect), and the gain from reviewing half the escalated comments, with a paired interval.
+
+**Now, without an LLM** (test, context-aware routing, 10% escalated; moderators review the escalated comments directly):
+
+![Human-tier curve without an LLM](images/human-tier-no-llm.png)
+
+- Reviewing all 222 escalated comments (10% of all comments) takes macro-F1 from 0.612 to 0.836. Reviewing half of
+  them gains +0.094 [+0.062, +0.130].
+- The router's score is a weak guide *within* the escalated set (AUC 0.61): the model curve is only a little above
+  random. The oracle could fix every error in the set after 4%.
+- With the LLM, the curve answers the real question: whether the LLM's uncertainty puts its own mistakes first. Run it
+  for each LLM file: `python -m modcascade.eval.human_tier --split test --llm results/llm/<model>/ccc/parent.jsonl`.
+
 ## Still to run
 
 | What | Gives | Needs |
@@ -118,6 +153,6 @@ and 0.612 for the fast tier alone.
 | `routing.sweep --llm` for each LLM file | RQ1 frontier points, RQ2 with the real LLM | the runs above |
 | Throughput: `classifier.benchmark`, LLM latency from the run files | the cost axis | — |
 | Frontier plot (`eval/frontier.py`) | RQ1 figure | the sweeps |
-| Human-tier curve (`eval/human_tier.py`) | quality as the top k% least sure LLM verdicts go to a moderator | LLM runs with probabilities |
+| Human-tier curve **with the LLM** (`eval/human_tier.py --llm`) | whether the LLM's uncertainty puts its own errors first | LLM runs with probabilities (the no-LLM curve is done) |
 | Error analysis | sarcasm, implicit insults, context dependence | the Evaluation page's comment browser |
 | Context model at full size (DeBERTa-v3-base, Great Lakes), then re-tune on validation | possibly stronger RQ2 | optional |
