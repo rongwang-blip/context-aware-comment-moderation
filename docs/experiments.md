@@ -109,6 +109,43 @@ The total number of errors left falls at every budget (−25% at 10%), but with 
 include zero. At 10% the cascade with ideal review reaches macro-F1 0.836, against 0.797 with confidence-only routing
 and 0.612 for the fast tier alone.
 
+## The RQ1 frontier
+
+**Question:** for each amount spent on the LLM, what's the best accuracy, and which system gets it?
+
+How it's computed (`python -m modcascade.eval.frontier`):
+
+1. Each routing policy (confidence + context, confidence only, random) is swept over budgets from 0% to 100% of
+   comments sent to the second tier.
+   - 0% is the **fast tier alone**.
+   - 100% is the **LLM alone**: every comment goes to it.
+   - Everything in between is a **cascade**.
+2. At each budget the escalated comments take the second tier's label and the rest keep the classifier's.
+3. Cost is the share sent on (LLM calls per comment). With LLM files it's also tokens and dollars per 1,000 comments,
+   from the stored token counts and OpenRouter prices (`--price model-dir=prompt,completion` in $ per million tokens).
+4. The **frontier** is the upper envelope: for each cost, the best accuracy any system reaches. The cheapest point that
+   reaches a given accuracy is the one to deploy.
+
+**Now, without LLM results**, the second tier is *ideal*: escalated comments get their gold label. That's an upper
+bound, like idealized human review. It shows how efficiently each routing policy spends its budget, but not yet what a
+real LLM reaches. The band is the 95% bootstrap interval for confidence + context routing.
+
+![Frontier with an ideal second tier](images/frontier-ideal.png)
+
+- Context-aware routing gives the best accuracy per escalated comment through the useful range: macro-F1 0.707 at 5%,
+  0.836 at 10% and 0.917 at 15%, against 0.689, 0.797 and 0.891 for confidence only. Random routing barely moves until
+  most comments are sent.
+- With a perfect second tier, escalating ~30% would fix every error. A real LLM won't be perfect, so its curve will sit
+  lower and may never reach 1.0. Where that curve flattens is where more LLM spending stops paying.
+
+With LLM files (one curve per model × context condition):
+
+```bash
+python -m modcascade.eval.frontier --split test \
+    --llm results/llm/deepseek-v4.1-flash-1017/ccc/parent.jsonl --llm results/llm/qwen4-max/ccc/parent.jsonl \
+    --price deepseek-v4.1-flash-1017=0.02,0.20 --price qwen4-max=1.425,4.275
+```
+
 ## The human-tier curve
 
 **Question:** if moderators can review k% of all comments, how good does moderation get? And is the model's own
@@ -152,7 +189,7 @@ It also reports how well the model's uncertainty separates the cascade's wrong d
 | LLM runs on **test**, same grid | LLM only, cascades with the real LLM, RQ3 | ~2.2k calls each (cheap, see costs) |
 | `routing.sweep --llm` for each LLM file | RQ1 frontier points, RQ2 with the real LLM | the runs above |
 | Throughput: `classifier.benchmark`, LLM latency from the run files | the cost axis | — |
-| Frontier plot (`eval/frontier.py`) | RQ1 figure | the sweeps |
+| Frontier **with the LLM** (`eval/frontier.py --llm`) | RQ1 with real LLM accuracy and dollar cost | the LLM test runs (the ideal-tier frontier is done) |
 | Human-tier curve **with the LLM** (`eval/human_tier.py --llm`) | whether the LLM's uncertainty puts its own errors first | LLM runs with probabilities (the no-LLM curve is done) |
 | Error analysis | sarcasm, implicit insults, context dependence | the Evaluation page's comment browser |
 | Context model at full size (DeBERTa-v3-base, Great Lakes), then re-tune on validation | possibly stronger RQ2 | optional |
