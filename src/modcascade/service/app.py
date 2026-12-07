@@ -340,6 +340,16 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "No such evaluation run")
         return {"deleted": run_id}
 
+    # ── Offline experiments (read-only) ─────────────────────────────────────────
+
+    @app.get("/v1/experiments")
+    async def experiments(rt: Runtime = Depends(authorize)) -> dict:
+        """LLM run progress with LLM-only scores so far, and the result figures. Research feature, like evaluation."""
+        from modcascade.service.experiments import experiments_view
+
+        eval_store(rt)  # same switch as the Evaluation page
+        return await asyncio.to_thread(experiments_view)
+
     # ── Live configuration ──────────────────────────────────────────────────────
 
     def config_manager(rt: Runtime) -> ConfigManager:
@@ -421,6 +431,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
 
     if DOCS_DIR.is_dir():
         app.mount("/docs-assets", StaticFiles(directory=DOCS_DIR), name="docs-assets")
+    # Result figures only (PNGs of aggregate results); created on demand, so the folder may not exist yet
+    figures_dir = schema.RESULTS_DIR / "figures"
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/results-figures", RevalidatedStaticFiles(directory=figures_dir), name="results-figures")
 
     @app.get("/", include_in_schema=False)
     async def root() -> RedirectResponse:

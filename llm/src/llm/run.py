@@ -25,12 +25,76 @@ from llm.prompts import CONTEXTS
 from llm.tier import create
 
 
+RETRYABLE = {408, 429, 500, 502, 503, 504}
+
+
+def describe(error: Exception) -> str:
+    """The status and the provider's own message, for the log."""
+    import httpx
+
+    if isinstance(error, httpx.HTTPStatusError):
+        try:
+            body = error.response.json().get("error", {})
+            raw = (body.get("metadata") or {}).get("raw") or body.get("message") or ""
+        except ValueError:
+            raw = error.response.text
+        return f"HTTP {error.response.status_code}: {str(raw)[:160]}"
+    return f"{type(error).__name__}: {str(error)[:160]}"
+
+
+def retry_delay(error: Exception, attempt: int) -> float | None:
+    """Seconds to wait before retrying a throttled or failed call, or None when retrying can't help (e.g. the model
+    gave no usable label: at temperature 0 it would answer the same). Honors the provider's Retry-After."""
+    import httpx
+
+    backoff = min(2.0 * 2**attempt, 120.0)
+    if isinstance(error, httpx.HTTPStatusError):
+        if error.response.status_code not in RETRYABLE:
+            return None
+        after = error.response.headers.get("Retry-After")
+        if after is None:
+            try:  # OpenRouter puts the upstream provider's wait in the error body
+                after = error.response.json()["error"]["metadata"]["retry_after_seconds"]
+            except (ValueError, KeyError, TypeError):
+                after = None
+        try:
+            return min(float(after), 300.0) if after is not None else backoff
+        except ValueError:
+            return backoff
+    if isinstance(error, (httpx.TimeoutException, httpx.TransportError, TimeoutError)):
+        return backoff
+    return None
+
+
+class Pacer:
+    """Spaces requests evenly to stay under a provider's requests-per-minute limit (e.g. OpenRouter limits new
+    accounts to 20 a minute for some models). Bursting and backing off wastes far more time."""
+
+    def __init__(self, rpm: float | None):
+        self.interval = 60.0 / rpm if rpm else 0.0
+        self.next_at = 0.0
+        self.lock = asyncio.Lock()
+
+    async def wait(self) -> None:
+        if not self.interval:
+            return
+        async with self.lock:
+            now = time.monotonic()
+            delay = max(0.0, self.next_at - now)
+            self.next_at = max(now, self.next_at) + self.interval
+        await asyncio.sleep(delay)
+
+
 async def run(args: argparse.Namespace) -> Path:
     settings = load_settings(args.config)
     tier = create(settings, context=args.condition)
     task = next(t for t in settings.tasks if t.name == args.task)
+    if args.policy:
+        task = task.model_copy(update={"llm_policy": Path(args.policy).resolve()})
+    policy = Path(task.llm_policy).stem if getattr(task, "llm_policy", None) else None
     model_name = tier.model.rsplit("/", 1)[-1]
-    out = schema.llm_pred_path(model_name, args.dataset, args.condition, args.split)
+    out = schema.llm_pred_path(model_name, args.dataset, args.condition, args.split, policy)
+    print(f"policy: {policy}")
     out.parent.mkdir(parents=True, exist_ok=True)
 
     done = {json.loads(line)["id"] for line in out.open()} if out.exists() else set()
@@ -42,15 +106,25 @@ async def run(args: argparse.Namespace) -> Path:
 
     slots = asyncio.Semaphore(args.concurrency)
     lock = asyncio.Lock()
+    failed: list[str] = []
+    pace = Pacer(getattr(args, "rpm", None))
 
     async def one(example: dict, f) -> None:
         async with slots:
-            start = time.perf_counter()
-            try:
-                v = await tier.judge(to_request(example), task)
-            except Exception as error:  # noqa: BLE001 -- recorded and skipped; a rerun retries it
-                print(f"  {example['id']}: {error!r}")
-                return
+            for attempt in range(args.retries + 1):
+                await pace.wait()
+                start = time.perf_counter()
+                try:
+                    v = await tier.judge(to_request(example), task)
+                    break
+                except Exception as error:  # noqa: BLE001 -- retried if it can help, else recorded and skipped
+                    delay = retry_delay(error, attempt) if attempt < args.retries else None
+                    if delay is None:
+                        print(f"  {example['id']}: {str(error)[:160]!r}")
+                        failed.append(example["id"])
+                        return
+                    print(f"  {example['id']}: {describe(error)}, retrying in {delay:.0f}s")
+                    await asyncio.sleep(delay)
             row = {
                 "id": example["id"],
                 "label": int(v.violates),
@@ -71,6 +145,7 @@ async def run(args: argparse.Namespace) -> Path:
             await asyncio.gather(*(one(e, f) for e in examples))
     finally:
         await tier.aclose()
+    print(f"judged {len(examples) - len(failed)}, failed {len(failed)}" + (" (rerun the same command to retry them)" if failed else ""))
     return out
 
 
@@ -83,6 +158,9 @@ def main() -> None:
     parser.add_argument("--task", default="toxicity")
     parser.add_argument("--concurrency", type=int, default=16, help="requests in flight; vLLM batches them")
     parser.add_argument("--limit", type=int, help="only this many comments (to try a prompt)")
+    parser.add_argument("--retries", type=int, default=5, help="retries per comment on rate limits, timeouts and 5xx")
+    parser.add_argument("--rpm", type=float, help="at most this many requests per minute (e.g. 19 for a 20/min limit)")
+    parser.add_argument("--policy", help="policy text to use instead of the config's llm_policy (results are tagged by it)")
     args = parser.parse_args()
     print(asyncio.run(run(args)))
 

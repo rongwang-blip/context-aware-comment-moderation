@@ -184,3 +184,29 @@ export interface EvalItem extends Item {
   flip: boolean;
   error: "" | "false_remove" | "missed";
 }
+
+export interface LLMRun {
+  model: string;
+  dataset: string;
+  split: string;
+  condition: string;
+  done: number;
+  total: number | null;
+  running: boolean;
+  updated_seconds_ago: number;
+  macro_f1?: number;
+  toxic_f1?: number;
+  accuracy?: number;
+  toxic_seen?: number;
+  toxic_recall?: number | null;
+  false_positives?: number;
+  flip_macro_f1?: number | null;
+  p_missing?: number;
+  tokens_per_comment?: number;
+  latency_ms_median?: number;
+}
+
+export interface Experiments {
+  llm_runs: LLMRun[];
+  figures: { name: string; file: string; updated: number }[];
+}

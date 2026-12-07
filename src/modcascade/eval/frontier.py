@@ -31,16 +31,22 @@ BUDGETS = (0.0, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.125, 0.15, 0.2, 0.25, 0.3,
 RANDOM_REPEATS = 30
 
 
-def second_tier(split, llm: dict | None) -> tuple[np.ndarray, np.ndarray, str]:
-    """The label each comment would get if escalated, and its LLM tokens. Without an LLM: the gold label."""
+def second_tier(split, llm: dict | None, allow_missing: int = 0) -> tuple[np.ndarray, np.ndarray, str]:
+    """The label each comment would get if escalated, and its LLM tokens. Without an LLM: the gold label.
+
+    Up to `allow_missing` comments the LLM couldn't answer (e.g. no label probabilities) keep the classifier's label,
+    as when the LLM is unavailable; more than that means the run is incomplete.
+    """
     if llm is None:
         return split.labels.copy(), np.zeros(len(split.ids)), "ideal"
     missing = [i for i in split.ids if i not in llm]
-    if missing:
+    if len(missing) > allow_missing:
         raise SystemExit(f"The LLM file has no prediction for {len(missing)} comments, e.g. {missing[:3]}: run it on the "
-                         "whole split (llm.run resumes where it stopped)")
-    labels = np.array([int(llm[i]["label"]) for i in split.ids])
-    tokens = np.array([llm[i]["prompt_tokens"] + llm[i]["completion_tokens"] for i in split.ids], dtype=float)
+                         "whole split (llm.run resumes where it stopped), or allow a few with --allow-missing")
+    if missing:
+        print(f"{len(missing)} comments the LLM didn't answer keep the classifier's label")
+    labels = np.array([int(llm[i]["label"]) if i in llm else int(p) for i, p in zip(split.ids, split.predicted, strict=True)])
+    tokens = np.array([llm[i]["prompt_tokens"] + llm[i]["completion_tokens"] if i in llm else 0.0 for i in split.ids])
     return labels, tokens, "llm"
 
 
@@ -72,8 +78,8 @@ def sweep_policy(split, mask_for, second: np.ndarray, tokens: np.ndarray, budget
 
 
 def usd_per_1k(split, llm: dict, mask: np.ndarray, price: tuple[float, float]) -> float:
-    prompt = sum(llm[i]["prompt_tokens"] for i, m in zip(split.ids, mask, strict=True) if m)
-    completion = sum(llm[i]["completion_tokens"] for i, m in zip(split.ids, mask, strict=True) if m)
+    prompt = sum(llm[i]["prompt_tokens"] for i, m in zip(split.ids, mask, strict=True) if m and i in llm)
+    completion = sum(llm[i]["completion_tokens"] for i, m in zip(split.ids, mask, strict=True) if m and i in llm)
     return (prompt * price[0] + completion * price[1]) / 1e6 / len(mask) * 1000
 
 
@@ -158,6 +164,8 @@ def main() -> None:
     parser.add_argument("--weight", type=float, default=1.5, help="context weight for confidence + context routing")
     parser.add_argument("--decision-threshold", type=float, default=0.5)
     parser.add_argument("--name", default=None)
+    parser.add_argument("--allow-missing", type=int, default=0,
+                        help="comments the LLM may have left unanswered (they keep the classifier's label)")
     args = parser.parse_args()
 
     split = Split(args.dataset, args.split, args.decision_threshold)
@@ -167,9 +175,9 @@ def main() -> None:
 
     curves = []
     for n, (path, llm) in enumerate(sources):
-        second, tokens, mode = second_tier(split, llm)
+        second, tokens, mode = second_tier(split, llm, args.allow_missing)
         source = "ideal" if path is None else f"{schema.llm_file_model(path)} / {path.stem}"
-        price = prices.get(schema.llm_file_model(path)) if path is not None else None
+        price = prices.get(schema.llm_file_base_model(path)) if path is not None else None
         for name, policy in policies.items():
             scores = split.scores(policy)
             points = sweep_policy(split, lambda b, s=scores: top_k_mask(s, b), second, tokens, BUDGETS,

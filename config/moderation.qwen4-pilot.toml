@@ -10,7 +10,8 @@ name = "toxicity"
 model = "../models/toxic-bert"
 reason = "harassment"
 escalation_threshold = 0.129787   # escalates ~10% of validation comments
-llm_policy = "../llm/policies/toxicity-pilot.md"
+# Was toxicity-pilot.md (no definition of toxic: flagged ~1/3 of comments); v2 chosen on validation, Dec 6
+llm_policy = "../llm/policies/toxicity-v2.md"
 
 [routing]
 policy = "confidence_only"

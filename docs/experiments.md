@@ -192,6 +192,41 @@ It also reports how well the model's uncertainty separates the cascade's wrong d
 - With the LLM, the curve answers the real question: whether the LLM's uncertainty puts its own mistakes first. Run it
   for each LLM file: `python -m modcascade.eval.human_tier --split test --llm results/llm/<model>/ccc/test/parent.jsonl`.
 
+## The LLM's policy text (chosen on validation)
+
+The frozen pilot policy (`llm/policies/toxicity-pilot.md`) was one line and never said what "toxic" means. On test,
+DeepSeek V4.1 Flash with it flagged 605–724 of 2,216 comments (gold: 25), mostly ordinary political opinions and
+sarcasm that annotators unanimously called fine. Escalating to it *lowered* accuracy at every budget (LLM alone:
+macro-F1 0.45 with the parent, below "always allow" at 0.50). Qwen4 Max over-flagged the same way (~19%).
+
+`llm/policies/toxicity-v2.md` adds the definition CCC's annotators used (Jigsaw: rude, disrespectful or unreasonable,
+likely to make someone leave a discussion), and spells out what isn't toxic (criticism of ideas, policies or public
+figures' actions; sarcasm that insults no one; complaints). Both policies were compared **on validation only**
+(DeepSeek, with the parent):
+
+| Validation (1,947 comments) | Flagged | False pos. | Macro-F1 | Context-flip macro-F1 | ROC-AUC |
+|---|---:|---:|---:|---:|---:|
+| `toxic-bert` | 88 | 76 | 0.599 | 0.338 | 0.933 |
+| DeepSeek, pilot policy | 472 | 456 | 0.465 | 0.308 | 0.832 |
+| DeepSeek, v2 policy | 134 | 126 | 0.533 | 0.377 | 0.795 |
+
+In the cascade, v2 beats the pilot policy at every budget, so both profiles now use v2. The pilot results are kept as
+a comparison: a minimal policy versus a defined one. A stricter LLM threshold (p ≥ 0.8 … 0.999 instead of 0.5) gained
+at most ~0.02 on validation, within noise, so the threshold stays at 0.5.
+
+Two findings to carry into the report:
+
+- **The LLM, not the routing, is the bottleneck.** With an ideal second tier the cascade reaches 0.84 at 10%; with
+  DeepSeek and v2 it gains about +0.02 at 3–5% and nothing beyond. Agreement with the annotators' standard limits it.
+- **Context-aware routing needs a context-competent second tier.** With an ideal tier it beats confidence-only
+  routing; with the real LLM it does slightly worse. It sends the LLM the context-dependent comments, which the LLM
+  over-flags too.
+
+**Provider changes** (OpenRouter): DeepSeek's pinned provider (Sail Research) was down. DeepSeek's own API is
+excluded by the account's no-training policy, so DeepSeek now runs on Together (same model version, top
+log-probabilities). Qwen4 Max is only served by Alibaba, which limits new accounts to 20 requests per minute, so Qwen
+runs are paced with `--rpm 19` (about 2 hours per test condition).
+
 ## Running the LLM experiments
 
 The prompt, the parser and the two OpenRouter profiles are on `main`, so anyone with an OpenRouter key can run these.
@@ -217,6 +252,8 @@ The prompt, the parser and the two OpenRouter profiles are on `main`, so anyone 
      done
    done
    ```
+   Results are tagged by policy: `results/llm/<model>@<policy>/ccc/<split>/<condition>.jsonl`; `--policy FILE`
+   overrides the config's. For Qwen, add `--rpm 19` (new accounts: 20 requests per minute).
    That's 8 runs, about 16,700 calls in all. At current prices it costs roughly $0.05 for DeepSeek and $3 for Qwen.
    Each run writes `results/llm/<model>/ccc/<split>/<condition>.jsonl`.
 4. **Tune the human tier on validation:** `python -m modcascade.eval.human_tier --split validation --llm <validation

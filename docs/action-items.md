@@ -43,6 +43,12 @@ If you'd rather run them yourself, follow that same section, then share the `res
 
 ## 3. Decision log entries (yours)
 
+**New, please review first: the policy and provider changes (Dec 6).** The frozen one-line policy made both LLMs flag
+about a third of comments. A defined policy (`llm/policies/toxicity-v2.md`) was compared with it on validation and
+adopted; the profiles now point to it. DeepSeek's provider moved from Sail Research (down) to Together. The full
+story and numbers are in [experiments.md](experiments.md#the-llms-policy-text-chosen-on-validation). Please record
+both under D13.
+
 Please add these to the decision log, with the evidence in [experiments.md](experiments.md):
 
 | Topic | Decision to record |

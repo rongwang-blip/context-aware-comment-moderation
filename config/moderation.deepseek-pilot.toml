@@ -10,7 +10,8 @@ name = "toxicity"
 model = "../models/toxic-bert"
 reason = "harassment"
 escalation_threshold = 0.129787   # escalates ~10% of validation comments
-llm_policy = "../llm/policies/toxicity-pilot.md"
+# Was toxicity-pilot.md (no definition of toxic: flagged ~1/3 of comments); v2 chosen on validation, Dec 6
+llm_policy = "../llm/policies/toxicity-v2.md"
 
 [routing]
 policy = "confidence_only"
@@ -38,6 +39,9 @@ require_label_probabilities = true
 enabled = false
 
 [llm.options.extra_body.provider]
-only = ["sail-research/fp4"]
+# Was ["sail-research/fp4"]; switched Dec 6 because that provider was down for this model (0% uptime). DeepSeek's own
+# endpoint is excluded by the account's no-training data policy. Together serves the same version with top
+# log-probabilities. Record in the decision log.
+only = ["together"]
 require_parameters = true
 allow_fallbacks = false
