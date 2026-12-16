@@ -227,6 +227,87 @@ excluded by the account's no-training policy, so DeepSeek now runs on Together (
 log-probabilities). Qwen4 Max is only served by Alibaba, which limits new accounts to 20 requests per minute, so Qwen
 runs are paced with `--rpm 19` (about 2 hours per test condition).
 
+## Results with real LLMs: DeepSeek V4.1 Flash and Qwen4 Max
+
+Test split, v2 policy, routing tuned on validation as before. DeepSeek runs on Together; 4–5 of 2,216 comments per
+condition came back without usable label probabilities and keep the classifier's label (the live service would send
+them to review). Qwen4 Max runs on Alibaba and answered all 2,216 in both conditions.
+
+**The LLM alone (RQ3: how much context?)**
+
+| System | Flagged | TP | FP | FN | Macro-F1 [95% CI] | Context flips | ROC-AUC | Tokens / comment |
+|---|---:|---:|---:|---:|---|---:|---:|---:|
+| `toxic-bert` alone | 112 | 17 | 95 | 8 | **0.612** [0.562, 0.660] | 0.381 | **0.946** | – |
+| DeepSeek, pilot policy, comment only | 724 | 20 | 704 | 5 | 0.430 [0.416, 0.444] | 0.237 | 0.813 | 110 |
+| DeepSeek, pilot policy, with parent | 605 | 18 | 587 | 7 | 0.450 [0.436, 0.465] | 0.267 | 0.802 | 188 |
+| DeepSeek, v2 policy, comment only | 192 | 14 | 178 | 11 | 0.542 [0.511, 0.571] | **0.420** | 0.822 | 272 |
+| DeepSeek, v2 policy, with parent | 190 | 11 | 179 | 14 | 0.528 [0.500, 0.557] | 0.356 | 0.823 | 350 |
+| Qwen4 Max, v2 policy, comment only | 193 | 15 | 178 | 10 | 0.547 [0.516, 0.578] | 0.360 | 0.829 | 303 |
+| Qwen4 Max, v2 policy, with parent | 228 | 13 | 215 | 12 | 0.524 [0.497, 0.551] | 0.355 | 0.807 | 382 |
+
+- The defined policy matters most: it cuts the LLM's flags from ~650 to ~190 and lifts macro-F1 by ~0.1.
+- **Showing the parent didn't help DeepSeek:** slightly lower macro-F1 overall, and lower on the context-flip comments
+  (0.356 vs 0.420), for 29% more tokens.
+- On context-flip comments, comment-only DeepSeek beats `toxic-bert` (0.420 vs 0.381). Everywhere else it's worse.
+- **The much larger Qwen4 Max does no better.** Comment only it edges DeepSeek (0.547 vs 0.542, well inside each
+  other's intervals) and still trails `toxic-bert` by 0.065. The parent hurts it too: 35 more flags, almost all false
+  positives, for 26% more tokens. Both LLMs flag about 190 comments where 25 are toxic, so model size doesn't fix the
+  over-flagging: the LLMs draw the line for "toxic" well below where these annotators do.
+
+**The cascade (RQ1, and RQ2 with a real second tier)**
+
+![Frontier with DeepSeek](images/frontier-deepseek-v2.png)
+
+![Frontier with Qwen4 Max](images/frontier-qwen-v2.png)
+
+| Escalated | Fast tier alone | DeepSeek comment only: conf. / + context | DeepSeek with parent: conf. / + context |
+|---|---:|---:|---:|
+| 3% | 0.612 | **0.615** / 0.592 | 0.601 / 0.578 |
+| 5% | 0.612 | 0.612 / 0.593 | 0.585 / 0.570 |
+| 10% | 0.612 | **0.614** / 0.591 | 0.573 / 0.572 |
+| 100% (LLM alone) | – | 0.542 | 0.528 |
+
+| Escalated | Fast tier alone | Qwen4 Max comment only: conf. / + context | Qwen4 Max with parent: conf. / + context | Random routing, comment only |
+|---|---:|---:|---:|---:|
+| 3% | 0.612 | 0.595 / 0.589 | 0.605 / 0.589 | 0.609 |
+| 5% | 0.612 | 0.593 / 0.581 | 0.595 / 0.580 | 0.607 |
+| 10% | 0.612 | 0.597 / 0.586 | 0.590 / 0.578 | 0.603 |
+| 100% (LLM alone) | – | 0.547 | 0.524 | 0.547 |
+
+- **Escalating to DeepSeek gives no measurable gain** over the fast tier: at best +0.003, far inside the fast tier's
+  interval. The LLM's verdicts on escalated comments are about as accurate as the classifier's.
+- **Escalating to Qwen4 Max loses accuracy** at every budget: 0.578–0.605 against 0.612. Even random routing does
+  better than targeted routing, because the comments the router picks are exactly where Qwen disagrees with the
+  annotators most; random picks are mostly easy comments that it gets right.
+- **Cost is negligible for both:** under $0.01 per 1,000 comments at 10% escalation with DeepSeek (Together's price),
+  about $0.04 with Qwen4 Max. Sending every comment to an LLM costs about $0.10 (DeepSeek) or $0.43–0.55 (Qwen) per
+  1,000.
+- **Context-aware routing loses to confidence-only routing with this LLM**, the reverse of the ideal-tier result. It
+  sends the LLM the context-dependent comments, and the LLM doesn't resolve them better.
+
+**The human tier: does the LLM know when it's wrong?**
+
+![Human-tier curve with DeepSeek](images/human-tier-deepseek-v2.png)
+
+- DeepSeek's confidence doesn't rank its own mistakes. The AUC for separating the cascade's errors is 0.47 with the
+  parent (random) and 0.38 comment only (worse than random: confidently wrong). Reviewing its least sure verdicts
+  first is no better than random order.
+- Human review of the escalated comments is still where the quality comes from: macro-F1 0.572 → 0.836 when all 222
+  escalated comments are reviewed (10% of all comments); +0.085 [+0.048, +0.125] for the first 111.
+- Qwen4 Max's confidence is slightly more useful but still weak: AUC 0.52 with the parent and context routing, 0.59
+  comment only with confidence routing. Reviewing its 111 least sure verdicts gains +0.093 [+0.057, +0.134] and
+  +0.073 [+0.044, +0.108]; reviewing all 222 reaches 0.836 and 0.797, the same as without an LLM.
+
+![Human-tier curve with Qwen4 Max](images/human-tier-qwen-v2.png)
+
+**What this says.** For CCC's toxicity standard, neither a small, fast LLM nor a much larger one buys anything over a
+well-calibrated classifier as the second tier: DeepSeek V4.1 Flash is neutral at best and Qwen4 Max slightly hurts.
+The router does find the right comments: an ideal second tier would turn them into large gains (0.836 at 10%). So the
+cascade's value depends on the second tier agreeing with the annotators' standard, and model size alone doesn't get
+there. Zero-shot, single-token LLMs over-flag borderline comments that the annotators, having seen the parent, judged
+fine. Open next steps: few-shot examples from the training split and reasoning on the escalated comments only, both
+tuned on validation, to test whether more LLM computation closes the gap.
+
 ## Running the LLM experiments
 
 The prompt, the parser and the two OpenRouter profiles are on `main`, so anyone with an OpenRouter key can run these.

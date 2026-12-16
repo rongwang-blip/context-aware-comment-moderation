@@ -27,7 +27,7 @@ import httpx
 from modcascade.common.contract import LLMVerdict, ModerationRequest
 from modcascade.common.settings import Settings, TaskSpec
 
-from llm.prompts import CONTEXTS, Context, build_messages, parse_response
+from llm.prompts import CONTEXTS, Context, build_messages, parse_rating, parse_response
 
 
 @lru_cache(maxsize=16)
@@ -48,11 +48,13 @@ class VLLMTier:
         timeout_s: float = 60.0,
         extra_body: dict[str, Any] | None = None,
         require_label_probabilities: bool = False,
+        scale: int = 1,
     ):
         if context not in CONTEXTS:
             raise ValueError(f"context must be one of {CONTEXTS}, got {context!r}")
         self.model = model
         self.require_label_probabilities = require_label_probabilities
+        self.scale = scale  # 1: answer 0/1; e.g. 9: rate 0-9 (prompts.parse_rating)
         self.context = context
         self.params = {
             "temperature": temperature,
@@ -64,14 +66,18 @@ class VLLMTier:
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.http = httpx.AsyncClient(base_url=base_url, headers=headers, timeout=timeout_s)
 
-    async def judge(self, request: ModerationRequest, task: TaskSpec) -> LLMVerdict:
+    async def judge(self, request: ModerationRequest, task: TaskSpec, examples: tuple[dict, ...] = ()) -> LLMVerdict:
         if task.llm_policy is None:
             raise ValueError(f"Task {task.name!r} has no llm_policy file in the config")
-        messages = build_messages(load_policy(str(task.llm_policy)), request, self.context)
+        policy = load_policy(str(task.llm_policy))
+        if examples or self.scale != 1:
+            messages = build_messages(policy, request, self.context, examples, self.scale)
+        else:
+            messages = build_messages(policy, request, self.context)
         response = await self.http.post("/chat/completions", json={"model": self.model, "messages": messages, **self.params})
         response.raise_for_status()
         body = response.json()
-        violates, p_violation, reasoning = parse_response(body)
+        violates, p_violation, reasoning = parse_response(body) if self.scale == 1 else parse_rating(body, self.scale)
         if self.require_label_probabilities and p_violation is None:
             raise ValueError("LLM label probabilities unavailable")
         usage = body.get("usage") or {}
@@ -105,4 +111,5 @@ def create(settings: Settings, **overrides: Any) -> VLLMTier:
         require_label_probabilities=options.get(
             "require_label_probabilities", False
         ),
+        scale=int(options.get("scale", 1)),
     )

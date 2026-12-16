@@ -264,3 +264,6 @@ config/moderation.toml
 # Local API credentials and scratch tests
 /llm/.env
 /llm/test_api.py
+
+# Report drafting material (results, findings, notes): local only
+/report/

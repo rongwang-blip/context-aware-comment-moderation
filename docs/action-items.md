@@ -41,6 +41,30 @@ Member B can run the LLM experiments, so they don't wait on anyone. Please share
 
 If you'd rather run them yourself, follow that same section, then share the `results/llm/` folder (it's gitignored).
 
+## Dec 16: for the report
+
+The final test results (RQ1–3, human tier) and the LLM-improvement study are done; Felix has the numbers, figures and
+a LaTeX draft. Please check these before using your validation results in the paper:
+
+- **A tuned toxic-bert threshold doesn't transfer to test.** On validation 0.87–0.90 lifts macro-F1 to ~0.72 (your
+  README too), but on test 0.9 gives 0.607 vs 0.612 at 0.5 (only 5 of 25 toxic caught). With 22 validation positives
+  the gain was noise; the report keeps 0.5.
+- **Missing LLM answers:** the test tables give DeepSeek's 4–5 unanswered comments (of 2,216) the classifier's label
+  and say so in the paper. Scored on answered comments only, DeepSeek is 0.539 / 0.520 instead of 0.542 / 0.528.
+- **The training split works as an LLM tuning set** (the LLM isn't trained on it; 63 positives vs 22 in validation).
+  On it, few-shot retrieval, reasoning, a 0–9 rating, Llama Guard 4 and gpt-oss-safeguard all stayed below toxic-bert
+  (0.571); best LLM 0.549. Your validation results (reasoning × prompt interaction, four-shot) agree.
+
+Decision log entries to add (D13 onward), evidence in `docs/experiments.md` and the report:
+
+| Topic | Decision |
+|---|---|
+| Policy | v2 replaces the one-line pilot (validation: 472 → 134 flags, macro-F1 0.465 → 0.533) |
+| Providers | DeepSeek: Sail (down) → Together for the RQ runs (Dec 6); Together later dropped the model, Cohere fp8 for the Dec 15 tuning study. Qwen: Alibaba, 19 requests/min |
+| RQ configuration | Zero-shot v2, one-token answer, reasoning off, for both models; no tuning variant beat toxic-bert |
+| Cascade rule | Report "replace" and "veto" (the LLM may only clear a classifier flag); veto chosen on validation (0.606 → 0.649) |
+| Context weight | 1.5 (tuned on validation); the sweep is run with `--weights 1.5` so budgets don't re-tune it |
+
 ## 3. Decision log entries (yours)
 
 **New, please review first: the policy and provider changes (Dec 6).** The frozen one-line policy made both LLMs flag

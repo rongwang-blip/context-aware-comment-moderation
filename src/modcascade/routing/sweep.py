@@ -22,6 +22,7 @@ from modcascade.eval.metrics import captured, macro_f1
 from modcascade.routing.policies import ConfidenceOnly, ConfidencePlusContext, EscalationPolicy, threshold_for_budget, top_k_mask
 
 BUDGETS = (0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75, 1.0)
+ALLOW_MISSING = 10  # escalated comments an LLM run may have left unanswered (e.g. no label probabilities)
 WEIGHTS = (0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 2.0)
 
 
@@ -67,8 +68,11 @@ def evaluate(split: Split, mask: np.ndarray, llm: dict | None) -> dict:
         )
     if llm is not None:
         llm_label = np.array([int(llm[i]["label"]) if i in llm else -1 for i in split.ids])
-        if (llm_label[mask] < 0).any():
+        missing = int((llm_label[mask] < 0).sum())
+        if missing > ALLOW_MISSING:
             raise SystemExit("The LLM file lacks predictions for some escalated comments: run it on the full split")
+        # A few comments the LLM couldn't answer keep the classifier's label (as in eval.frontier --allow-missing)
+        llm_label = np.where(llm_label < 0, split.predicted, llm_label)
         final = np.where(mask, llm_label, split.predicted)
         tokens = np.array([llm[i]["prompt_tokens"] + llm[i]["completion_tokens"] if i in llm else 0 for i in split.ids])
         row["macro_f1_llm"] = macro_f1(split.labels, final)

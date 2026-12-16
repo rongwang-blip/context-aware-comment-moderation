@@ -102,6 +102,15 @@ def plot(result: dict, path: Path) -> None:
     priced = any(c.get("priced") for c in result["curves"])
     fig, axes = plt.subplots(1, 2 if priced else 1, figsize=(11 if priced else 6.6, 4.4), dpi=150, squeeze=False)
     colors = {"confidence_plus_context": "#2563eb", "confidence_only": "#16a34a", "random": "#d97706"}
+    models = {c["source"].split(" / ")[0] for c in result["curves"]}
+
+    def label(c: dict) -> str:
+        """Routing policy, plus the LLM run when there is one (the model only if several are plotted)."""
+        if c["source"] == "ideal":
+            return c["policy"].replace("_", " ")
+        model, condition = c["source"].split(" / ")
+        where = ("with parent" if condition == "parent" else "comment only") if condition in ("parent", "comment") else condition
+        return f"{c['policy'].replace('_', ' ')} · " + (f"{model.split('@')[0]} · " if len(models) > 1 else "") + where
     dashes = ["-", "--", "-.", ":"]
     for ax, cost in zip(axes[0], ["escalated", "usd_per_1k_comments"] if priced else ["escalated"], strict=False):
         for n, c in enumerate(result["curves"]):
@@ -111,8 +120,7 @@ def plot(result: dict, path: Path) -> None:
             xs = [100 * p[cost] if cost == "escalated" else p[cost] for p in pts]
             ys = [p["macro_f1"] for p in pts]
             style = dashes[c["source_index"] % len(dashes)]
-            label = c["policy"].replace("_", " ") + ("" if c["source"] == "ideal" else f" · {c['source']}")
-            ax.plot(xs, ys, style, color=colors[c["policy"]], label=label, marker="o", markersize=2.5,
+            ax.plot(xs, ys, style, color=colors[c["policy"]], label=label(c), marker="o", markersize=2.5,
                     linewidth=2 if c["policy"] == "confidence_plus_context" else 1.4)
             if "ci" in pts[0] and cost == "escalated":
                 ax.fill_between(xs, [p["ci"][0] for p in pts], [p["ci"][1] for p in pts], color=colors[c["policy"]], alpha=0.12, linewidth=0)
@@ -132,12 +140,16 @@ def plot(result: dict, path: Path) -> None:
         ax.grid(alpha=0.25)
         for spine in ("top", "right"):
             ax.spines[spine].set_visible(False)
-    axes[0][0].legend(frameon=False, fontsize=7.5, loc="upper left")
+    if result["setup"]["mode"] == "ideal":
+        axes[0][0].legend(frameon=False, fontsize=7.5, loc="upper left")
+    else:
+        fig.legend(*axes[0][0].get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False, fontsize=7.5)
     s = result["setup"]
+    llm = sorted(models - {"ideal"})
     title = ("Accuracy vs. cost with an ideal second tier (upper bound: no LLM results yet)" if s["mode"] == "ideal"
-             else "Accuracy vs. cost: fast tier → LLM cascade")
+             else "Accuracy vs. cost: fast tier → LLM cascade" + (f" ({llm[0]})" if len(llm) == 1 else ""))
     fig.suptitle(f"{title}\n{s['split']} · {s['comments']} comments, {s['toxic']} toxic · band: 95% bootstrap CI", fontsize=10)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.1 if result["setup"]["mode"] != "ideal" else 0, 1, 1))
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path)
     plt.close(fig)

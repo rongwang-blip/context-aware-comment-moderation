@@ -88,17 +88,40 @@ class Pacer:
 async def run(args: argparse.Namespace) -> Path:
     settings = load_settings(args.config)
     tier = create(settings, context=args.condition)
+    if getattr(args, "provider", None):
+        tier.params["provider"] = {**tier.params.get("provider", {}), "only": [args.provider]}
+    if getattr(args, "reasoning", False):
+        # The model thinks first, then answers 0 or 1; the answer token's probability comes after the reasoning
+        tier.params["reasoning"] = {"enabled": True}
+        tier.params["max_tokens"] = 4096
+        tier.require_label_probabilities = False
+    if getattr(args, "scale", None):
+        tier.scale = args.scale
+    retriever = None
+    if getattr(args, "examples", 0):
+        from llm.examples import Retriever
+
+        retriever = Retriever(args.dataset)
     task = next(t for t in settings.tasks if t.name == args.task)
     if args.policy:
         task = task.model_copy(update={"llm_policy": Path(args.policy).resolve()})
     policy = Path(task.llm_policy).stem if getattr(task, "llm_policy", None) else None
+    variant = "".join([
+        f"+knn{args.examples}{'b' if args.balanced else ''}" if getattr(args, "examples", 0) else "",
+        "+reasoning" if getattr(args, "reasoning", False) else "",
+        f"+scale{args.scale}" if getattr(args, "scale", None) else "",
+        f"+{args.tag}" if getattr(args, "tag", None) else "",
+    ])
+    policy = f"{policy}{variant}" if policy else variant.lstrip("+") or None
     model_name = tier.model.rsplit("/", 1)[-1]
     out = schema.llm_pred_path(model_name, args.dataset, args.condition, args.split, policy)
     print(f"policy: {policy}")
     out.parent.mkdir(parents=True, exist_ok=True)
 
     done = {json.loads(line)["id"] for line in out.open()} if out.exists() else set()
-    examples = [e for e in schema.iter_examples(args.dataset, args.split) if e["id"] not in done][: args.limit]
+    wanted = set(Path(args.ids).read_text().split()) if getattr(args, "ids", None) else None
+    examples = [e for e in schema.iter_examples(args.dataset, args.split)
+                if e["id"] not in done and (wanted is None or e["id"] in wanted)][: args.limit]
     print(f"{len(examples)} comments to judge ({len(done)} already in {out})")
     if not examples:
         await tier.aclose()
@@ -115,7 +138,8 @@ async def run(args: argparse.Namespace) -> Path:
                 await pace.wait()
                 start = time.perf_counter()
                 try:
-                    v = await tier.judge(to_request(example), task)
+                    shots = retriever.nearest(example, args.examples, args.balanced) if retriever else ()
+                    v = await (tier.judge(to_request(example), task, shots) if shots else tier.judge(to_request(example), task))
                     break
                 except Exception as error:  # noqa: BLE001 -- retried if it can help, else recorded and skipped
                     delay = retry_delay(error, attempt) if attempt < args.retries else None
@@ -161,6 +185,13 @@ def main() -> None:
     parser.add_argument("--retries", type=int, default=5, help="retries per comment on rate limits, timeouts and 5xx")
     parser.add_argument("--rpm", type=float, help="at most this many requests per minute (e.g. 19 for a 20/min limit)")
     parser.add_argument("--policy", help="policy text to use instead of the config's llm_policy (results are tagged by it)")
+    parser.add_argument("--examples", type=int, default=0, help="show the k most similar training comments first (few-shot)")
+    parser.add_argument("--balanced", action="store_true", help="take half the examples from each class")
+    parser.add_argument("--reasoning", action="store_true", help="let the model reason before answering")
+    parser.add_argument("--provider", help="OpenRouter provider to use instead of the config's")
+    parser.add_argument("--ids", help="file of comment ids: judge only these (e.g. a tuning subset)")
+    parser.add_argument("--tag", help="extra tag for the results directory")
+    parser.add_argument("--scale", type=int, help="ask for a 0..SCALE toxicity rating instead of 0/1 (the policy must say so)")
     args = parser.parse_args()
     print(asyncio.run(run(args)))
 
