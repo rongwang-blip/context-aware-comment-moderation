@@ -19,14 +19,7 @@ model = "../models/toxic-bert"     # python -m modcascade.classifier.pretrained 
 reason = "harassment"
 decision_threshold = 0.5
 escalation_threshold = 0.3   # from `python -m modcascade.routing.sweep --deploy-budget 0.1`
-llm_policy = "../llm/policies/toxicity.md"
-
-# [[tasks]]
-# name = "off_topic"
-# model = "../models/off_topic"
-# reason = "off_topic"
-# escalation_threshold = 0.3
-# llm_policy = "../llm/policies/offtopic.md"
+llm_policy = "../llm/policies/toxicity-v2.md"
 
 [routing]
 policy = "confidence_plus_context"   # or "confidence_only"

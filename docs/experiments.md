@@ -1,6 +1,6 @@
 # Experiments
 
-What we compare, how each number is produced, and what has been run so far. The commands are in
+What we compare, how each number is produced, and the results. The commands are in
 [usage.md](usage.md); how the system works is in [architecture.md](architecture.md).
 
 ## Questions
@@ -30,11 +30,11 @@ bootstrap interval, and comparisons between systems use **paired** intervals (bo
 | **Always allow** (trivial baseline) | nobody | nothing | macro-F1 0.497 on any split |
 | **Fast tier only**: `toxic-bert`, calibrated | the classifier, at p ≥ 0.5 | one BERT-base forward pass | ✓ |
 | Fast tier ablations: DeBERTa trained on CCC; `toxic-bert` fine-tuned on CCC | the classifier | same | ✓ (both worse; see results) |
-| **LLM only**: every comment to the LLM, per model × context condition | the LLM | tokens for *every* comment | needs LLM runs |
+| **LLM only**: every comment to the LLM, per model × context condition | the LLM | tokens for *every* comment | ✓ |
 | **Cascade, random routing**: escalate a random B% | fast tier, then LLM | tokens for B% | ✓ (the floor any policy must beat) |
-| **Cascade, confidence routing**: escalate the B% the classifier is least sure of | fast tier, then LLM | tokens for B% | ✓ with ideal review; LLM pending |
-| **Cascade, confidence + context routing** (RQ2) | fast tier, then LLM | tokens for B% | ✓ with ideal review; LLM pending |
-| **Cascade + human review**: the LLM's least sure verdicts go to a moderator | fast tier, LLM, then human | tokens for B% + human time for k% | needs LLM runs |
+| **Cascade, confidence routing**: escalate the B% the classifier is least sure of | fast tier, then LLM | tokens for B% | ✓ |
+| **Cascade, confidence + context routing** (RQ2) | fast tier, then LLM | tokens for B% | ✓ |
+| **Cascade + human review**: the LLM's least sure verdicts go to a moderator | fast tier, LLM, then human | tokens for B% + human time for k% | ✓ |
 
 Each cascade is run at several budgets B (5, 10, 15, 20, 30%). That traces a curve, not a single point, and those
 curves are RQ1's frontier.
@@ -42,7 +42,7 @@ curves are RQ1's frontier.
 Two variants appear throughout:
 
 - **with ideal review**: escalated comments get their gold label. This is an upper bound for what the second tier can
-  add, and is what's reported while there are no LLM results.
+  add.
 - **with the real LLM**: escalated comments get the LLM's label.
 
 Human review is always an *idealized* oracle (decision log D16): an upper bound, not measured human accuracy.
@@ -81,7 +81,7 @@ are exact (`python -m modcascade.routing.sweep --llm <file>`). The live service 
    test` (the deployed configuration).
 4. **Report** with paired 95% intervals, on all comments and on the context-flip subset.
 
-## Results so far (test unless noted)
+## Results (test unless noted)
 
 **Fast tier** (validation, with-context labels):
 
@@ -305,8 +305,8 @@ well-calibrated classifier as the second tier: DeepSeek V4.1 Flash is neutral at
 The router does find the right comments: an ideal second tier would turn them into large gains (0.836 at 10%). So the
 cascade's value depends on the second tier agreeing with the annotators' standard, and model size alone doesn't get
 there. Zero-shot, single-token LLMs over-flag borderline comments that the annotators, having seen the parent, judged
-fine. Open next steps: few-shot examples from the training split and reasoning on the escalated comments only, both
-tuned on validation, to test whether more LLM computation closes the gap.
+fine. The [tuning study](#can-the-llm-beat-toxic-bert-tuning-study-on-the-train-split) tested whether more LLM
+computation closes the gap; it doesn't.
 
 ## Running the LLM experiments
 
@@ -343,15 +343,50 @@ The prompt, the parser and the two OpenRouter profiles are on `main`, so anyone 
 
 `results/` is gitignored. If one person runs these, share the `results/llm/` folder rather than rerunning.
 
-## Still to run
+## Can the LLM beat toxic-bert? Tuning study on the train split
 
-| What | Gives | Needs |
-|---|---|---|
-| LLM runs on **validation** for each model × {comment, parent} | the LLM uncertainty threshold for the human tier; prompt sanity check | an OpenRouter key; ~2k calls each |
-| LLM runs on **test**, same grid | LLM only, cascades with the real LLM, RQ3 | ~2.2k calls each (cheap, see costs) |
-| `routing.sweep --llm` for each LLM file | RQ1 frontier points, RQ2 with the real LLM | the runs above |
-| LLM latency from the run files | the LLM side of the cost axis (fast-tier throughput is done) | the LLM runs |
-| Frontier **with the LLM** (`eval/frontier.py --llm`) | RQ1 with real LLM accuracy and dollar cost | the LLM test runs (the ideal-tier frontier is done) |
-| Human-tier curve **with the LLM** (`eval/human_tier.py --llm`) | whether the LLM's uncertainty puts its own errors first | LLM runs with probabilities (the no-LLM curve is done) |
-| Error analysis | sarcasm, implicit insults, context dependence | the Evaluation page's comment browser |
-| Context model at full size (DeBERTa-v3-base, Great Lakes), then re-tune on validation | possibly stronger RQ2 | optional |
+To keep validation and test unseen, the LLM variants were compared on the **train split**, which no model here was
+trained on: all 63 toxic comments plus 437 random non-toxic ones (seed 0, ids in [experiments/llm_tuning/](../experiments/llm_tuning/)), with non-toxic comments
+weighted ×5521/437 to estimate macro-F1 on the full split. DeepSeek V4.1 Flash (Cohere fp8), comment only, v2 policy.
+
+| Variant (`llm.run` flags) | Tokens / comment | Macro-F1 | TP / 63 | AUC |
+|---|---:|---:|---:|---:|
+| `toxic-bert` (reference) | — | **0.571** | 32 | **0.904** |
+| zero-shot | 272 | 0.539 | 24 / 57 answered | 0.833 |
+| 8 nearest training examples (`--examples 8`) | 832 | 0.524 | 34 | 0.828 |
+| same, 4 toxic + 4 non-toxic (`--balanced`) | 842 | 0.528 | 32 | 0.838 |
+| reasoning (`--reasoning`) | 474 | 0.504 | 42 | 0.775 |
+| 0–9 rating (`--scale 9`, policy `toxicity-v2-rating.md`) | 303 | 0.504 | 42 | 0.856 |
+| rating + 8 examples | 864 | 0.527 | 19 | 0.848 |
+| rating + balanced examples | 874 | 0.549 | 22 | 0.848 |
+| Llama Guard 4 12B (its own taxonomy) | — | 0.481 | 17 | — |
+| gpt-oss-safeguard-20b (our policy) | — | 0.490 | 44 | — |
+
+No variant reaches `toxic-bert`. Examples, reasoning and safety tuning mostly add false positives; the rating improves
+ranking but not the decision. A three-model validation study with an annotation-informed prompt reaches the same
+conclusion ([below](#validation-study-h3-and-matched-recall)).
+
+## Notes for the report
+
+- **A tuned toxic-bert threshold doesn't transfer to test.** On validation 0.87–0.90 lifts macro-F1 to about 0.72,
+  but on test 0.9 gives 0.607 vs. 0.612 at 0.5 (5 of 25 toxic caught). With 22 validation positives the gain was
+  noise; the reported results keep 0.5.
+- **Missing LLM answers.** The test tables give DeepSeek's 4–5 unanswered comments (of 2,216) the classifier's label,
+  as the live service does. Scored on answered comments only, DeepSeek is 0.539 / 0.520 (comment / parent) instead of
+  0.542 / 0.528.
+- **Cascade rule.** Both "replace" and "veto" (the LLM may only clear a classifier flag) are reported; veto was chosen
+  on validation (0.606 → 0.649) and wins on test in all eight settings.
+- **Context weight** 1.5, tuned on validation; the sweep runs with `--weights 1.5` so other budgets don't re-tune it.
+
+The decisions behind these choices are in the [decision log](decision-log.md) (D28–D32).
+
+## Validation study: H3 and matched recall
+
+[experiments/ccc_validation/](../experiments/ccc_validation/) holds a separate study on the validation split: reasoning
+× prompt ablations, few-shot demonstrations, and the **H3** prompt (majority judgment with training-split label
+frequencies) on DeepSeek, Qwen4 Max and GPT-6.3 Astra with reasoning off and on. Its findings: no configuration beats
+`toxic-bert` (Astra at low effort ties it), context-aware routing captures more context-dependent errors but the
+reviewer corrects fewer errors overall, and at a fixed recall, LLM review of a narrow score band raises fewer false
+alarms than any single threshold. See its [README](../experiments/ccc_validation/README.md) and
+[suggested RQ answers](../experiments/ccc_validation/RQ_ANSWERS.md). These analyses select on validation, so they are
+exploratory.

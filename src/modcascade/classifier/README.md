@@ -1,8 +1,8 @@
 # classifier/ (fast tier)
 
-**Owner: Member B.** Also owns [routing/](../routing/), [service/](../service/) and the throughput benchmarks.
+**Owner: Felix Shen.** Also owns [routing/](../routing/), [service/](../service/) and the throughput benchmarks.
 
-Comment-only DeBERTa-v3 classifiers whose confidence is calibrated, plus the context-sensitivity estimator used for
+Calibrated comment-only classifiers (the reported fast tier is `unitary/toxic-bert`, temperature-scaled), plus the context-sensitivity estimator used for
 routing in RQ2.
 
 **Reads:** `data/processed/{dataset}/*.jsonl`
@@ -28,7 +28,7 @@ python -m modcascade.classifier.train --task toxicity --base-model unitary/toxic
 multilingual model, have seen the test set: don't evaluate them on CCC. `unitary/toxic-bert` (Jigsaw 2018, Wikipedia
 comments) hasn't.
 
-### Results so far (validation split, with-context labels, laptop smoke runs)
+### Results (validation split, with-context labels)
 
 | Model | ROC-AUC | Avg. precision | Macro-F1 @ 0.5 |
 |---|---:|---:|---:|
@@ -58,24 +58,4 @@ the fast tier to beat.
 | Task | Input | Target |
 |---|---|---|
 | `toxicity` | comment | with-context majority label |
-| `off_topic` | comment | off-topic label (once a dataset is chosen) |
 | `context_sensitivity` | (parent, comment) | \|toxic share with context − without\| (regression, Xenos et al. 2021) |
-
-## Tasks
-- [x] Training, calibration, prediction and benchmark code; smoke-tested with `deberta-v3-small`.
-- [x] Pretrained `toxic-bert` support and the Civil Comments overlap check.
-- [ ] **Decide the fast-tier model and training target with the team** (decision log D12; results above).
-- [ ] Context-sensitivity model at full size (`deberta-v3-base`) on Great Lakes.
-- [ ] Off-topic classifier once its dataset is decided (mDeBERTa if German).
-- [ ] Reliability diagram for the report.
-- [ ] Throughput on the same GPU type as the LLM runs.
-
-### Note on CCC labels
-Only 119 of 9,929 CCC comments (1.2%) are toxic by the with-context majority; without context it's 715. Each of dev and
-test therefore has about 12 toxic comments, too few for a reliable toxicity F1 or to train on well. Options: train on
-the full Civil Comments (about 1.8M comments, minus CCC's), and use CCC for evaluation and the context estimator; or
-lower the toxic cutoff (≥ 0.4 gives 467 positives).
-
-## Deadlines
-- Dec 4: CCC classifier trained.
-- Dec 6: calibrated predictions and context-sensitivity scores in `results/` for the first frontier plot.

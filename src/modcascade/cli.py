@@ -112,9 +112,7 @@ def fit_config(model: Path, context_model: Path | None, weight: float, budget: f
         "# Add a context model (python -m modcascade.classifier.train --task context_sensitivity ...) and rerun\n"
         "# `modcascade setup --context-model PATH --force` for confidence + context routing."
     )
-    policy_file = schema.REPO_ROOT / "llm" / "policies" / "toxicity-pilot.md"
-    if not policy_file.is_file():
-        policy_file = schema.REPO_ROOT / "llm" / "policies" / "toxicity.md"
+    policy_file = schema.REPO_ROOT / "llm" / "policies" / "toxicity-v2.md"   # chosen on validation (decision log D29)
     return CONFIG_TEMPLATE.format(
         model=_relative(model), threshold=threshold, budget=budget, policy=policy.name, context=context,
         policy_file=_relative(policy_file), llm=llm_section(),

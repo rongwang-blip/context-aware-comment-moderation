@@ -21,7 +21,7 @@ split. The classifier, routing and LLM code read its JSONL ([schema.py](../src/m
 | validation | 1,950 | 22 | 101 |
 | test | 2,216 | 25 | 116 |
 
-Rationale for these choices: the decision log (D04–D11).
+Rationale for these choices: the [decision log](../docs/decision-log.md) (D04–D11).
 
 ## Overlap with Civil Comments
 CCC was sampled from Civil Comments: `python -m modcascade.data.overlap` finds all 9,750 CCC comments and their parents

@@ -462,7 +462,7 @@ AI assistance was used for implementation, testing, debugging, and documentation
 
 ## 9. Course results and the H3 validation supplement (2026-12-16)
 
-These decisions update the D12–D16 planning entries and the December 4 pilot. The [course experiment record](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/experiments.md) and [report handoff](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/action-items.md#dec-16-for-the-report) describe the main study. The [H3 supplement](experiments/ccc_validation/h3/README.md) records a separate validation analysis.
+These decisions update the D12–D16 planning entries and the December 4 pilot. The [course experiment record](experiments.md) and [report handoff](experiments.md#notes-for-the-report) describe the main study. The [H3 supplement](../experiments/ccc_validation/h3/README.md) records a separate validation analysis.
 
 ### D28 — Classifier selection and split discipline
 

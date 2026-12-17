@@ -5,7 +5,7 @@
 **Report supplement · December 16, 2026**  
 Can a model that reads the parent comment help a target-only classifier? The answer here depends on the operating goal. With a target of 14 toxic replies detected, selective Astra Low review produced **57 false positives**, compared with a minimum of **83** for a single Toxic-BERT cutoff. When maximizing Macro-F1, tuning the classifier alone was competitive. The additional hit that made the higher recall possible came from one reply.
 
-This study uses 1,950 validation replies in 1,938 conversation groups. Only 22 replies (1.13%) were majority-toxic in context. Use the [frozen test results](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/experiments.md#results-with-real-llms-deepseek-v41-flash-and-qwen4-max) for the main claims about generalization. The test study used V2 and a separate split of 2,216 replies.
+This study uses 1,950 validation replies in 1,938 conversation groups. Only 22 replies (1.13%) were majority-toxic in context. Use the [frozen test results](../../../docs/experiments.md#results-with-real-llms-deepseek-v41-flash-and-qwen4-max) for the main claims about generalization. The test study used V2 and a separate split of 2,216 replies.
 
 [LaTeX text for the report](report.tex) · [Paired estimates and intervals](tables/paired.csv) · [Reproduction](#reproduction)
 

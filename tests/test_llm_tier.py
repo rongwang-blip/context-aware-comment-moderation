@@ -17,7 +17,7 @@ from tests.conftest import TOXICITY, FakeFast, make_pipeline
 def settings(**llm) -> Settings:
     return Settings.model_validate({
         "tasks": [{"name": "toxicity", "model": "m", "reason": "harassment", "escalation_threshold": 0.2,
-                   "llm_policy": str(Path(__file__).parent.parent / "llm" / "policies" / "toxicity.md")}],
+                   "llm_policy": str(Path(__file__).parent.parent / "llm" / "policies" / "toxicity-v2.md")}],
         "llm": llm,
     })
 

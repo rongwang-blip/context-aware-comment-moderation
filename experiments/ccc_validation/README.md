@@ -16,7 +16,7 @@ These experiments use the frozen CCC validation split from df2a892. The referenc
 | What did routing change? | At 98 review slots, adding predicted sensitivity routed 41/54 flip errors instead of 22/54. Global Macro-F1 fell for each reviewer. |
 | How much context? | The separate 16-reply DeepSeek Minimal comparison changed one error between the 32-word and full-parent windows. H3 held context fixed. |
 
-For the course report, use the [short English brief](h3/CCC_H3_Brief.pdf), [LaTeX fragment](h3/report.tex) and [aggregate figure](h3/comparison.png). The [Dec 16 notes on the main study](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/action-items.md#dec-16-for-the-report) describe the independent test protocol. Treat the H3 results below as validation evidence.
+For the course report, use the [short English brief](h3/CCC_H3_Brief.pdf), [LaTeX fragment](h3/report.tex) and [aggregate figure](h3/comparison.png). The [Dec 16 notes on the main study](../../docs/experiments.md#notes-for-the-report) describe the independent test protocol. Treat the H3 results below as validation evidence.
 
 ## What changed with reasoning?
 

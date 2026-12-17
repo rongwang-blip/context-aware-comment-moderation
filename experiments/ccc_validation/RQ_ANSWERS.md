@@ -2,7 +2,7 @@
 
 **The router found more context-related errors than confidence alone. The review models often struggled to fix them.** That distinction explains why better routing did not consistently raise end-to-end Macro-F1.
 
-[LaTeX draft for the discussion](rq_answers.tex) · [Held-out results](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/experiments.md) · [H3 validation evidence](h3/README.md) · [Two-page brief](h3/CCC_H3_Brief.pdf)
+[LaTeX draft for the discussion](rq_answers.tex) · [Held-out results](../../docs/experiments.md) · [H3 validation evidence](h3/README.md) · [Two-page brief](h3/CCC_H3_Brief.pdf)
 
 Use the **2,216-reply test set** (25 toxic) for the main findings. The **1,950-reply validation set** (22 toxic) supports the H3, threshold and routing analyses. The three-window experiment used a separate Minimal prompt on 16 selected validation replies. All scores below are Macro-F1 unless labeled otherwise.
 
@@ -21,7 +21,7 @@ Use the **2,216-reply test set** (25 toxic) for the main findings. The **1,950-r
 | Same policy | 5% | 0.612 |
 | Same policy | 10% | 0.614 |
 
-The largest observed gain in this comparison was 0.003. The test protocol retained BERT's label for four or five unanswered DeepSeek calls per condition. The [test report](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/experiments.md#results-with-real-llms-deepseek-v41-flash-and-qwen4-max) estimated DeepSeek API charges below USD 0.01 per 1,000 incoming comments at 10% review, compared with about USD 0.10 at full review. At batch size 64 on the project's laptop RTX A2000, BERT processed 455 comments/s and the two local models in sequence processed 214/s. Those measurements exclude remote inference. The H3 export lacks end-to-end timing and complete billing data.
+The largest observed gain in this comparison was 0.003. The test protocol retained BERT's label for four or five unanswered DeepSeek calls per condition. The [test report](../../docs/experiments.md#results-with-real-llms-deepseek-v41-flash-and-qwen4-max) estimated DeepSeek API charges below USD 0.01 per 1,000 incoming comments at 10% review, compared with about USD 0.10 at full review. At batch size 64 on the project's laptop RTX A2000, BERT processed 455 comments/s and the two local models in sequence processed 214/s. Those measurements exclude remote inference. The H3 export lacks end-to-end timing and complete billing data.
 
 ### Why the comparison changes with the goal
 
@@ -37,7 +37,7 @@ On validation, we let Astra Low replace BERT's decision for the 42 replies scori
 
 At **14 detections**, every [single cutoff](h3/tables/threshold_frontier.csv) incurred at least 83 false positives. Reviewing 2.15% of replies reduced that count by 26 (31.3%). The band contained only one toxic reply. That single case accounts for the extra detection over the default.
 
-At **maximum Macro-F1**, tuning BERT was a strong alternative. In [20 repetitions of grouped five-fold cross-validation](h3/tables/stability.csv), selecting a reviewer and a band at least 0.20 wide beat the fixed 0.50 cutoff in 19 repetitions. When the training folds also selected the classifier cutoff, review won only once. These repetitions reuse the validation data. The [course notes](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/action-items.md#dec-16-for-the-report) separately report a test score of 0.607 at **0.90**, below 0.612 at 0.50.
+At **maximum Macro-F1**, tuning BERT was a strong alternative. In [20 repetitions of grouped five-fold cross-validation](h3/tables/stability.csv), selecting a reviewer and a band at least 0.20 wide beat the fixed 0.50 cutoff in 19 repetitions. When the training folds also selected the classifier cutoff, review won only once. These repetitions reuse the validation data. The [course notes](../../docs/experiments.md#notes-for-the-report) separately report a test score of 0.607 at **0.90**, below 0.612 at 0.50.
 
 **Recommendation.** Decide how many missed toxic replies are acceptable before selecting a system. Compare false positives at that recall, include a tuned classifier and report the review rate, measured latency and cost on the same workload.
 

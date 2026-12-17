@@ -1,26 +1,20 @@
 # llm/ (LLM tier, RQ3)
 
-**Owner: Member A.** Open-weight LLMs served with vLLM (locally or on Great Lakes), prompted with a written community policy and a
-varying amount of thread context. The same code judges escalated comments in the live service and runs the offline
-experiments.
+**Owner: Rong Wang.** The LLM tier: a written moderation policy, a prompt with a varying amount of thread context, and a
+client for any OpenAI-compatible server (OpenRouter for the reported runs, or vLLM on a local GPU or Great Lakes). The
+same code judges escalated comments in the live service and runs the offline experiments.
 
-## What's already in place, and what's yours
-
-| Part | Status |
+| Part | Where |
 |---|---|
-| The interface the service calls ([routing/llm_tier.py](../src/modcascade/routing/llm_tier.py)) | done |
-| HTTP client to vLLM, token counts, timeouts, errors ([src/llm/tier.py](src/llm/tier.py)) | done |
-| Offline runner that writes the experiment files ([src/llm/run.py](src/llm/run.py)) | done |
-| Config, `modcascade llm-check`, the UI's LLM step, fallback to human review on failures | done |
-| A fake tier to try everything without a model (`modcascade.routing.fake_llm`) | done |
-| **Serving the model**: local GPU, Great Lakes ([serve.sh](serve.sh)) or a local server | **yours** (step 1) |
-| **The policy text** ([policies/toxicity.md](policies/toxicity.md)) | **yours**: draft |
-| **The prompt**: `build_messages` in [src/llm/prompts.py](src/llm/prompts.py) | **yours**: TODO |
-| **Reading the answer**: `parse_response` in [src/llm/prompts.py](src/llm/prompts.py) | **yours**: TODO |
-| Sampling for `agreement`, the comparison model, RQ3 analysis | yours, optional parts later |
+| Prompt construction (policy as system message, optional parent, few-shot turns) and answer parsing (label-token probability, 0–9 rating) | [src/llm/prompts.py](src/llm/prompts.py) |
+| The live tier: HTTP client, token counts, timeouts, `create(settings)` factory | [src/llm/tier.py](src/llm/tier.py) |
+| Offline runner over a split, per context condition, with the tuning-study options | [src/llm/run.py](src/llm/run.py) |
+| Nearest-neighbour few-shot retrieval from the train split | [src/llm/examples.py](src/llm/examples.py) |
+| Policies: the one-line pilot, **v2** (used for all reported results) and the v2 rating variant | [policies/](policies/) |
+| OpenRouter profiles for DeepSeek V4.1 Flash and Qwen4 Max | [config/](../config/) |
+| Validation ablations, the H3 prompt study and its analysis | [experiments/ccc_validation/](../experiments/ccc_validation/) |
 
-Until the two TODO functions are written, turning the tier on is safe: they raise, and every escalated comment goes to
-human review, just as with the tier off.
+How the policy was chosen and what the LLM results are: [docs/experiments.md](../docs/experiments.md).
 
 ## Step 0: environment
 
@@ -82,17 +76,16 @@ Or run the service and the experiment runs on Great Lakes too: they only need th
 
 ## Step 2: policy and prompt
 
-Write the policy in [policies/toxicity.md](policies/toxicity.md), as a site owner would. Then fill in the two
-functions in [src/llm/prompts.py](src/llm/prompts.py); their docstrings give the details.
+The policy is a Markdown file passed as the system message ([policies/toxicity-v2.md](policies/toxicity-v2.md)); each
+task's `llm_policy` in the config names it, and `llm.run --policy FILE` overrides it for an experiment.
+[src/llm/prompts.py](src/llm/prompts.py) builds the messages and parses the answer:
 
-- **`build_messages(policy, request, context)`** returns the chat messages.
-  - `context` is `comment`, `parent` or `thread`: how much of `request.parent_text`, `request.thread.title` and
-    `request.prior_comments` to include. This is RQ3.
-  - Never include labels. The request doesn't carry them.
-- **`parse_response(body)`** returns `(violates, p_violation, reasoning)` from vLLM's response.
-  - `p_violation` comes from the label token's log-probabilities in the **final answer**, not the reasoning. The
-    request already asks for them.
-  - Raise `ValueError` if there's no usable label.
+- **`build_messages(policy, request, context, examples=(), scale=1)`**: `context` is `comment` or `parent` (RQ3).
+  Few-shot examples become user/assistant turns before the target. Labels never go into the prompt for the target.
+- **`parse_response(body)`** returns `(violates, p_violation, reasoning)`. `p_violation` is the normalized
+  probability of the `1` token among the top log-probabilities of the **final answer**; with `scale` > 1,
+  `parse_rating` takes the expected digit instead. A missing or invalid label raises `ValueError`, and the router
+  sends the comment to review.
 
 ## Step 3: check it
 
@@ -230,18 +223,9 @@ review. It never gets removed because of a failure.
 
 | File | What it is |
 |---|---|
-| [src/llm/prompts.py](src/llm/prompts.py) | **the prompt and the parsing (TODO)** |
-| [src/llm/tier.py](src/llm/tier.py) | the live tier: vLLM client, `create(settings)` factory |
+| [src/llm/prompts.py](src/llm/prompts.py) | the prompt and the parsing |
+| [src/llm/tier.py](src/llm/tier.py) | the live tier: OpenAI-compatible client, `create(settings)` factory |
 | [src/llm/run.py](src/llm/run.py) | offline runs over a split, per context condition |
-| [serve.sh](serve.sh) | Slurm job that serves the model with vLLM |
+| [src/llm/examples.py](src/llm/examples.py) | TF-IDF nearest-neighbour few-shot examples from the train split |
+| [serve.sh](serve.sh) | Slurm job that serves an open-weight model with vLLM on Great Lakes |
 | [policies/](policies/) | policy texts, referenced by each task's `llm_policy` in the config |
-
-## Tasks
-- [ ] Serve `openai/gpt-oss-safeguard-20b` (step 1): local GPU or Great Lakes; record the GPU type and memory.
-- [ ] Policy text and prompt (step 2); iterate on validation only.
-- [ ] `p_violation` from the final answer's label token.
-- [ ] `llm-check` passes (step 3); tier on in the service (step 4).
-- [ ] Test runs for `comment` and `parent` (step 5).
-- [ ] Optional: sampling-based `agreement` for the human-tier ranking (a subset is fine).
-- [ ] Optional: a general instruction-tuned comparison model (`[llm.options] model`, run.py on a subset).
-- [ ] RQ3 analysis: score vs. tokens per condition, broken out on context-flip cases.

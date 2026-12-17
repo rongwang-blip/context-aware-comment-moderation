@@ -1,13 +1,18 @@
 # context-aware-comment-moderation
-Cost-efficient comment moderation through context-aware LLM routing.
+Cost-efficient comment moderation through context-aware LLM routing. CSE 595 (Fall 2026) project, team 22:
+Rong Wang and Felix Shen.
 
 A three-tier moderation cascade: a fast classifier handles most comments, an
 LLM reads the thread for escalated ones, and the LLM's least certain cases go
 to (simulated) human review.
 
-- **RQ1 (Frontier):** accuracy vs. throughput for classifier-only, LLM-only, and hybrid systems.
+- **RQ1 (Frontier):** accuracy vs. cost for classifier-only, LLM-only, and hybrid systems.
 - **RQ2 (Routing):** at fixed escalation budgets, does confidence + context-sensitivity routing catch more context-dependent errors than confidence-only routing?
-- **RQ3 (Context):** how much conversational context does the LLM need, and when is it worth the tokens?
+- **RQ3 (Context):** does the parent comment improve the LLM enough to justify its extra tokens?
+
+Data: Civil Comments in Context (CCC; Xenos et al., 2021), with a frozen grouped split. **Results and how each
+number is produced: [docs/experiments.md](docs/experiments.md).** Methodological decisions:
+[docs/decision-log.md](docs/decision-log.md).
 
 ## Layout and owners
 
@@ -16,17 +21,18 @@ See [docs/architecture.md](docs/architecture.md) for the system diagram and each
 | Path | Owner | Contents |
 |---|---|---|
 | [src/modcascade/common/](src/modcascade/common/) | joint | Shared data schema, service types ([contract.py](src/modcascade/common/contract.py)), text normalization, config. Change only by agreement. |
-| [src/modcascade/classifier/](src/modcascade/classifier/) | Member B | DeBERTa-v3 fast tier, calibration, context-sensitivity estimator |
-| [src/modcascade/routing/](src/modcascade/routing/) | Member B | Escalation policies, the live cascade, offline budget sweeps (RQ2) |
-| [src/modcascade/service/](src/modcascade/service/) | Member B | The moderation HTTP service (FastAPI, dynamic batching) |
-| [src/modcascade/data/](src/modcascade/data/) | Member B | Converts the frozen CCC split to the shared JSONL schema |
+| [src/modcascade/classifier/](src/modcascade/classifier/) | Felix | Calibrated fast tier (`toxic-bert`), context-sensitivity estimator (DeBERTa-v3) |
+| [src/modcascade/routing/](src/modcascade/routing/) | Felix | Escalation policies, the live cascade, offline budget sweeps (RQ2) |
+| [src/modcascade/service/](src/modcascade/service/) | Felix | The moderation HTTP service (FastAPI, dynamic batching) |
+| [src/modcascade/data/](src/modcascade/data/) | Felix | Converts the frozen CCC split to the shared JSONL schema |
 | [src/modcascade/eval/](src/modcascade/eval/) | joint | Metrics, frontier plots (RQ1), human-tier simulation, error analysis |
-| [llm/](llm/) | Member A | LLM tier (its own uv project): vLLM serving, policy prompts, context conditions (RQ3); plugs into routing via [llm_tier.py](src/modcascade/routing/llm_tier.py) |
-| [data/](data/) | Member A | Preprocessing, the grouped stratified split and its frozen manifest |
-| [ui/](ui/) | Member B | The moderator UI (React, Tailwind, shadcn/ui); built into the package, so serving needs no Node |
-| [docs/](docs/) | joint | [Usage](docs/usage.md) and [architecture](docs/architecture.md) |
-| [config/](config/) | — | Service config example |
-| [tests/](tests/) | — | `pytest`: routing, service, preprocessing |
+| [llm/](llm/) | Rong | LLM tier (its own uv project): policies, prompts, OpenRouter/vLLM client, offline runner (RQ3); plugs into routing via [llm_tier.py](src/modcascade/routing/llm_tier.py) |
+| [data/](data/) | Rong | Preprocessing, the grouped stratified split and its frozen manifest |
+| [ui/](ui/) | Felix | The moderator UI (React, Tailwind, shadcn/ui); built into the package, so serving needs no Node |
+| [experiments/](experiments/) | Rong; Felix | [Validation study](experiments/ccc_validation/) (reasoning, demonstrations, H3 prompt, matched recall); [LLM tuning study](experiments/llm_tuning/) on the train split |
+| [docs/](docs/) | joint | [Experiments and results](docs/experiments.md), [usage](docs/usage.md), [architecture](docs/architecture.md), [decision log](docs/decision-log.md) |
+| [config/](config/) | — | Service config example and the two OpenRouter LLM profiles |
+| [tests/](tests/) | — | `pytest`: routing, service, LLM tier, evaluation |
 | `models/`, `results/`, `checkpoints/` | — | Gitignored model folders and outputs |
 
 ## Quickstart
@@ -59,16 +65,16 @@ The moderator UI at `/ui` shows each comment's path through the cascade
 
 Field names live in [schema.py](src/modcascade/common/schema.py). All files are JSONL, one row per comment, joined on `id`.
 
-**Processed data:** `data/processed/{ccc,ynacc}/{train,validation,test}.jsonl`, from the frozen split in `data/splits/split_manifest.csv`
+**Processed data:** `data/processed/ccc/{train,validation,test}.jsonl`, from the frozen split in `data/splits/split_manifest.csv`
 
 | field | type | notes |
 |---|---|---|
 | `id` | str | unique within dataset |
 | `text` | str | the comment |
-| `label` | int | gold label (1 = toxic / off-topic) |
+| `label` | int | gold label (1 = toxic) |
 | `parent_text` | str \| null | parent comment |
-| `headline` | str \| null | article headline (YNACC) |
-| `prior_comments` | list[str] | earlier comments in thread, oldest first |
+| `headline` | str \| null | article headline (unused for CCC) |
+| `prior_comments` | list[str] | earlier comments in thread, oldest first (empty for CCC) |
 | `label_with_context` | int \| null | CCC only: label from annotators who saw the parent |
 | `label_without_context` | int \| null | CCC only: label from annotators who did not |
 | `context_flip` | bool \| null | CCC only: the two labels differ |
@@ -79,11 +85,11 @@ Field names live in [schema.py](src/modcascade/common/schema.py). All files are 
 
 `id`, `p_positive` (calibrated), `confidence` (= max(p, 1-p)), `context_sensitivity` (CCC; null otherwise), `latency_ms`
 
-**LLM predictions:** `results/llm/{model}/{dataset}/{split}/{condition}.jsonl`
+**LLM predictions:** `results/llm/{model}@{policy}/{dataset}/{split}/{condition}.jsonl`
 
 `id`, `label`, `p_positive` (from label-token logprob), `agreement` (fraction of samples matching `label`; null if not sampled), `reasoning`, `prompt_tokens`, `completion_tokens`, `latency_ms`
 
-Condition names: `comment`, `parent` (CCC), `headline`, `thread` (YNACC).
+Condition names: `comment` and `parent`.
 
 ### Key design choice: routing is simulated offline
 
@@ -92,17 +98,3 @@ then just chooses, per comment, whether to use the classifier or the LLM
 prediction, and cost is summed from the stored token/latency fields. Budget
 and threshold sweeps for RQ1/RQ2 therefore cost no extra GPU time, and the
 classifier and LLM tiers can be built independently.
-
-## Schedule (compressed: presentation Dec 7/9, report Dec 16)
-
-| Dates | Member A (LLM) | Member B (classifier / routing) |
-|---|---|---|
-| Dec 3–4 | YNACC go/no-go, vLLM smoke test, policy prompts | CCC preprocessing, DeBERTa training |
-| Dec 5–6 | Full CCC test runs (`comment`, `parent`) | Calibration, context-sensitivity estimator, routing sweep |
-| Dec 6–7 | **Joint:** first frontier plot + RQ2 result for slides | |
-| Dec 8–12 | YNACC conditions, sampling/agreement, comparison model | Throughput benchmarks, human-tier simulation |
-| Dec 12–16 | **Joint:** error analysis, report; demo only if time allows | |
-
-**Cut order if behind:** (1) demo, (2) general instruction-tuned comparison
-model, (3) full YNACC context grid (keep `comment` vs `headline`). CCC alone
-answers all three RQs.
