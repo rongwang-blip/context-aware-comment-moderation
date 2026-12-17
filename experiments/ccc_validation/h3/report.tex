@@ -1,0 +1,34 @@
+% Validation supplement. Include inside the document body. Uses standard LaTeX.
+\paragraph{Annotation-informed prompts on validation.}
+We compared six configurations across three model families on 1,950 validation replies
+(22 majority-toxic). Each received the reply, its full parent and a prompt (H3) describing the majority
+decision task with aggregate frequencies from the training split. Of 11,700 planned decisions, 44
+outputs were invalid and 12 requests were held without labels. On 1,898 jointly answered replies
+(18 positives), Astra Low scored 0.5925 versus 0.5892 for Toxic-BERT at 0.50
+(paired difference $+0.0033$, 95\% interval $[-0.0509,0.0563]$).
+Both systems answered all 1,950 replies. On the full validation split Astra Low produced
+46 false positives versus 78 for Toxic-BERT but detected only 7 of 22 toxic replies versus 13,
+yielding 0.5854 versus 0.6036 Macro-F1. Of the four positive replies excluded from the joint
+comparison, Toxic-BERT detected three and Astra Low detected none.
+
+\paragraph{Selective review at matched recall.}
+With Toxic-BERT at 0.50, replacing its decisions on the 42 replies scoring in
+$[0.45,0.65)$ with Astra Low decisions detected 14 of 22 toxic replies and produced 57 false positives.
+The fewest false positives at this recall across all single classifier cutoffs was 83.
+A cutoff of 0.65, however, scored 0.6472 Macro-F1 versus 0.6420 for the hybrid while
+detecting one fewer positive. Only one positive appeared inside the review interval.
+In 20 repetitions of five-fold cross-validation grouped by conversation, a reviewer and
+a band at least 0.20 wide selected on the training folds improved on the default cutoff
+in 19 repetitions. When the baseline cutoff was also selected on the training folds,
+the hybrid improved on it once. These repetitions assess sensitivity within the same validation data.
+
+\paragraph{Routing and context.}
+At 98 review slots, adding predicted context sensitivity (weight 1.5) to classifier uncertainty
+routed 41 of 54 classifier errors on replies whose majority label changed with context,
+compared with 22 using uncertainty alone. With Astra Low replacement, the corresponding
+full-system scores were 0.6212 and 0.6332. A separate DeepSeek Minimal experiment varied the
+context for 16 selected replies. Providing the last 32 words of the parent removed one
+false positive compared with providing the full parent. This small comparison leaves
+the ideal window unresolved. All results here are exploratory validation analyses.
+Intervals use 50,000 paired bootstrap draws by conversation group without selection or
+multiple-comparison adjustment.

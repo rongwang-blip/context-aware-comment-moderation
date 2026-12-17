@@ -1,34 +1,20 @@
 # CCC validation experiments
 
-These experiments use the frozen CCC validation split from df2a892. The reference is the majority label with context. All 1,950 comments have a parent and 22 are positive. The classifier receives the target alone. Both DeepSeek prompt configurations include the parent. The results are exploratory because prompt, threshold and budget selection used validation.
+These experiments use the frozen CCC validation split from df2a892. The reference is the majority label with context. All 1,950 comments have a parent and 22 are positive. The classifier receives the target alone. The standalone H3 comparisons include the parent. The results are exploratory because prompt, threshold and budget selection used validation.
 
-## H3 validation plan for December 16, 2026
+## H3 validation results · December 16, 2026
 
-**Goal.** Which standalone LLM settings, if any, beat Toxic-BERT on the same replies? Compare each setting with both the default cutoff of 0.50 (Macro-F1 0.60356) and the validation-tuned cutoff of 0.87 (0.72579). At 0.87 the classifier removed 63 false positives but missed two additional toxic replies.
+**Six configurations finished.** We verified all 36 exported metric rows against the saved predictions. There were 11,644 usable decisions, 44 invalid outputs, 12 held requests and no pending requests. The [H3 supplement](h3/README.md) reports matched comparisons, uncertainty, missing answers, routing and a separate context-window experiment.
 
-**Status.** Full H3 results are pending verification. Each condition targets all 1,950 validation replies, for 11,700 decisions in total. H3 asks for the majority judgment of five annotators and includes label frequencies from 5,584 training replies. Every condition receives the full parent and the target reply.
+| Validation question | Finding |
+|---|---|
+| Did an H3 model beat the default classifier? | On the 1,898 replies available for all six settings, Astra Low led by 0.00331 with an interval spanning zero. Using all 1,950 replies where both answered, it trailed by 0.01820. |
+| When did review help? | At 14/22 toxic replies detected, sending 42 replies in [0.45, 0.65) to Astra Low produced 57 false positives. Every single Toxic-BERT cutoff reaching that recall produced at least 83. Only one positive lay inside the band. |
+| How strong was the classifier comparison? | A classifier at 0.65 scored 0.64716 vs. 0.64200 for that hybrid, with one fewer detection. The cutoff of 0.87 scored 0.72579 on validation. None of the broad H3 replacement bands improved it. |
+| What did routing change? | At 98 review slots, adding predicted sensitivity routed 41/54 flip errors instead of 22/54. Global Macro-F1 fell for each reviewer. |
+| How much context? | The separate 16-reply DeepSeek Minimal comparison changed one error between the 32-word and full-parent windows. H3 held context fixed. |
 
-| Model | Reasoning settings | Target decisions | Full results |
-|---|---|---:|---|
-| DeepSeek V4.1 Flash (1017) | Off, on | 3,900 | Pending |
-| Qwen4-Max | Off, on | 3,900 | Pending |
-| GPT-6.3 Astra | Low, medium | 3,900 | Pending |
-
-The initial 150 Astra pairs came from the union of five routing policies. They count toward the full run. Their standalone scores describe only that selected subset.
-
-### Morning checks before drafting the paper
-
-- [ ] After the local jobs stop, select `S` in `START_ASTRA.cmd` to refresh `Astra_Effort_Results.zip`. Then select `S` in `START_H3.cmd` and verify that it reads the refreshed archive. Both actions score saved responses offline.
-- [ ] Inspect `coverage.csv` in `CCC_H3_Results.zip`. For each of the six settings check 1,950 unique IDs, 1,950 valid predictions, zero exclusions and zero pending calls. Report any gaps explicitly. Never fill missing predictions with a classifier label or a zero.
-- [ ] For RQ1, use `metrics.csv` and `paired.csv` to report Macro-F1, precision, recall, TP, FP, FN, TN and paired differences against both cutoffs. Compare models on shared valid IDs and report the denominator and positive count. Record API usage and measured timing separately from estimated costs. Keep historical V2 comparisons exploratory when serving or decoding settings differ.
-- [ ] For RQ2, give each routing policy 98 review slots (5% budget) and replay its selected replies with H3. Report errors routed, errors corrected, new errors and full-system Macro-F1 separately. For score bands [0.30, 0.70) and [0.40, 0.60), include a classifier-only control at each upper cutoff. Report subset and full-system scores separately.
-- [ ] For RQ3, keep the paired context-window study separate. The full-parent H3 runs alone cannot establish the value of additional context.
-
-### Findings to check against H3
-
-**Routing.** At a 0.50 cutoff, adding twice the predicted context sensitivity to the uncertainty score routed 41 of 54 classifier errors on context-flip replies, up from 22. After DeepSeek V2 OFF review, overall Macro-F1 was 0.60610 versus 0.61745 for confidence alone. The paired 95% interval for the difference was [−0.03646, +0.00955]. In an exploratory replay centered at 0.87, ranking by proximity to 0.87 captured 16 of 22 such errors. Adding the same context weight captured 15. The cutoff changes which replies count as errors.
-
-**Context.** In the DeepSeek minimal-prompt study, only 16 replies with scores in [0.85, 0.95) went to review. The cascade scored 0.73080 with the target alone, 0.73602 with the last 32 words of the parent and 0.73080 with the full parent. The short window removed one false positive relative to the full parent. Its difference from Toxic-BERT at 0.87 was +0.01022 (95% interval [−0.00841, +0.03167]). The optimal window remains open.
+For the course report, use the [short English brief](h3/CCC_H3_Brief.pdf), [LaTeX fragment](h3/report.tex) and [aggregate figure](h3/comparison.png). The [Dec 16 notes on the main study](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/action-items.md#dec-16-for-the-report) describe the independent test protocol. Treat the H3 results below as validation evidence.
 
 ## What changed with reasoning?
 
