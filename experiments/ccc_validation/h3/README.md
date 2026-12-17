@@ -1,5 +1,7 @@
 # H3 and selective review on CCC validation
 
+[Suggested RQ1–RQ3 answers across the test and validation studies](../RQ_ANSWERS.md) · [LaTeX discussion draft](../rq_answers.tex)
+
 **Report supplement · December 16, 2026**  
 Can a model that reads the parent comment help a target-only classifier? The answer here depends on the operating goal. With a target of 14 toxic replies detected, selective Astra Low review produced **57 false positives**, compared with a minimum of **83** for a single Toxic-BERT cutoff. When maximizing Macro-F1, tuning the classifier alone was competitive. The additional hit that made the higher recall possible came from one reply.
 

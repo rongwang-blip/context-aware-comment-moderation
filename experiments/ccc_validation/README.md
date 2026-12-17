@@ -1,5 +1,7 @@
 # CCC validation experiments
 
+**For the report** · [Suggested RQ1–RQ3 answers, evidence and recommendations](RQ_ANSWERS.md) · [LaTeX discussion draft](rq_answers.tex)
+
 These experiments use the frozen CCC validation split from df2a892. The reference is the majority label with context. All 1,950 comments have a parent and 22 are positive. The classifier receives the target alone. The standalone H3 comparisons include the parent. The results are exploratory because prompt, threshold and budget selection used validation.
 
 ## H3 validation results · December 16, 2026
