@@ -1,0 +1,49 @@
+% Suggested discussion for the CCC course report. Insert inside the document body.
+% The test and validation samples are separate. Avoid repeating the longer H3 supplement.
+\paragraph{RQ1. Performance and cost.}
+Toxic-BERT alone achieved 0.612 Macro-F1 on 2,216 held-out replies.
+Under the V2 policy, reviewing every reply without its parent yielded
+0.542 for DeepSeek and 0.547 for Qwen4-Max. Routing the 3\% least
+confident decisions to reply-only DeepSeek yielded 0.615.
+Increasing the review rate to 5\% and 10\% gave 0.612 and 0.614,
+respectively. The small differences give little reason to incur additional
+review costs when the goal is overall Macro-F1.
+
+A separate analysis of 1,950 validation replies suggests a possible benefit
+at matched recall. Sending the 42 replies with Toxic-BERT scores in
+$[0.45,0.65)$ to Astra Low with the H3 prompt and using a cutoff of 0.50
+elsewhere detected 14 of 22 toxic replies with 57 false positives.
+Every single classifier cutoff reaching that recall produced at least 83
+false positives. Only one positive lay inside the band. A cutoff of 0.65
+alone scored slightly higher on Macro-F1 (0.6472 vs.\ 0.6420) while
+detecting one fewer positive. This trade-off warrants evaluation on fresh data.
+
+\paragraph{RQ2. Error capture and correction.}
+At a 5\% test review budget, adding predicted context sensitivity increased
+the share of classifier errors routed for review on context-flip replies
+from approximately 25\% to 58\%. These are replies whose human majority
+label changed when readers saw the parent. With reply-only DeepSeek V2,
+overall Macro-F1 fell from 0.612 to 0.593.
+The validation analysis illustrates how these outcomes can coexist.
+At 98 review slots and a context weight of 1.5, Astra Low corrected
+13 more errors on flip replies but 15 fewer on stable replies than under
+confidence-only routing. Both policies introduced 11 new errors.
+A useful next step is to rank replies by the expected number of corrections
+minus new errors for a particular reviewer.
+
+\paragraph{RQ3. Context and token use.}
+Adding the full parent under V2 raised mean token use by 29\% for
+DeepSeek and 26\% for Qwen4-Max. Test Macro-F1 fell from 0.542 to 0.528
+and from 0.547 to 0.524, respectively. In a separate validation experiment
+on 16 selected replies, giving DeepSeek the final 32 words of the parent
+removed one false positive relative to the full parent. This small
+difference leaves the optimal window unresolved. Future comparisons
+should hold the reviewer and prompt fixed and test a prespecified rule
+for adding context only when it improves decisions at a fixed token budget.
+
+\paragraph{Conclusion.}
+Context sensitivity helped locate errors under a tight review budget.
+The benefit of escalation depended on the reviewer's ability to correct
+those errors and the relative cost of false positives and missed toxicity.
+A tuned classifier and explicit recall targets are therefore important
+comparators for systems that allocate review and context selectively.

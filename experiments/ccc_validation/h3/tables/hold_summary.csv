@@ -1,0 +1,4 @@
+profile,reason,count
+qwen-off,explicit_content_filter,1
+qwen-off,http_400_from_screenshot,1
+qwen-on,explicit_content_filter,10

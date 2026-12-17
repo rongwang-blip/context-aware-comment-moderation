@@ -459,3 +459,31 @@ Before formal evaluation:
 External API demo replay remains disabled.
 
 AI assistance was used for implementation, testing, debugging, and documentation. Instructor approval and formal research effectiveness have not been established.
+
+## 9. Course results and the H3 validation supplement (2026-12-16)
+
+These decisions update the D12–D16 planning entries and the December 4 pilot. The [course experiment record](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/experiments.md) and [report handoff](https://github.com/rongwang-blip/context-aware-comment-moderation/blob/1db58010103daba9f600b9bb0ba0855dc8cbdfdb/docs/action-items.md#dec-16-for-the-report) describe the main study. The [H3 supplement](experiments/ccc_validation/h3/README.md) records a separate validation analysis.
+
+### D28 — Classifier selection and split discipline
+
+Use calibrated, target-only `unitary/toxic-bert` with the default 0.50 cutoff for the course comparison. The classifier was trained on Wikipedia data. The project excluded Civil Comments / Jigsaw 2019 models because their training corpus overlaps CCC. Toxic-BERT's validation Macro-F1 was 0.604 versus 0.497 after CCC fine-tuning. The separate DeBERTa-v3-small model estimates the absolute change in toxicity with context, with validation Pearson correlation 0.58. Use the frozen split and in-context majority reference. Keep human label flips out of inference.
+
+A cutoff of 0.87 yielded 0.72579 on validation. The team's test check at **0.90** yielded 0.607 and caught 5 of 25 positives vs. 0.612 at the default. Keep the two cutoffs distinct. Report 0.87 only as a validation-tuned comparator. No H3 test calls were made for this supplement.
+
+### D29 — Frozen LLM policy and serving routes
+
+Use zero-shot V2, a single-token answer and reasoning off for the main DeepSeek and Qwen runs. In the team's validation pilot comparison V2 reduced DeepSeek flags from 472 to 134 and improved Macro-F1 from 0.465 to 0.533. The official DeepSeek RQ runs used Together after Sail became unavailable. The later December 15 tuning study used Cohere FP8, and H3 used DeepInfra FP8. Qwen used Alibaba with a 19 requests/minute ceiling. Preserve provider and decoding settings when interpreting differences across runs.
+
+### D30 — Routing, fallback and human review
+
+Freeze the context weight at 1.5 across budgets for the course evaluation. Report both replacement and veto, where veto can only clear a classifier flag. The team selected veto on validation (0.606 to 0.649 in its comparison). For the course test tables, the four to five missing DeepSeek responses per condition keep the classifier label. Identify this fallback and give answered-only results separately. Treat simulated perfect human review as an upper bound. The human review confidence threshold is selected on validation. Keep escalation counts separate from measured dollars, token usage and latency.
+
+### D31 — H3 scope and missing predictions
+
+H3 uses aggregate training annotation frequencies and a majority-vote instruction. It includes the full parent every time. Compare standalone H3 configurations on shared valid replies and also compare each to the classifier on its own valid replies. Incomplete generations and held requests remain unavailable. In a deployed-policy replay only, retain the classifier prediction on unavailable reviews and charge one slot. Report the three-window DeepSeek Minimal comparison separately. The H3 report lacks per-call billing and timing.
+
+### D32 — Report matched recall alongside Macro-F1
+
+At a 0.50 cutoff, Astra Low review in [0.45, 0.65) gave 14 true positives and 57 false positives. A single threshold needed at least 83 false positives at that recall. A single 0.65 cutoff scored slightly higher on Macro-F1 while detecting one fewer positive. The apparent benefit was sensitive to whether the baseline could tune its cutoff. Report this as an exploratory operating trade-off, since the validation set contained only 22 positives.
+
+AI assistance supported the offline analysis, verification, visualization and draft text in this update. The course team retains responsibility for reviewing any material included in the submitted report.

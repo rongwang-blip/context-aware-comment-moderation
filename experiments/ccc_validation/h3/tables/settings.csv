@@ -1,0 +1,5 @@
+method,model,provider,temperature,max_tokens,reasoning_enabled,logprobs,top_logprobs
+ds-off,deepseek/deepseek-v4.1-flash-1017,deepinfra/fp8,0,2048,False,False,
+ds-on,deepseek/deepseek-v4.1-flash-1017,deepinfra/fp8,0,2048,True,False,
+qwen-off,qwen/qwen4-max,alibaba,0,1,False,True,5
+qwen-on,qwen/qwen4-max,alibaba,0,2048,True,False,

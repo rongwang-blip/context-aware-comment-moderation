@@ -1,0 +1,15 @@
+reference,method,missed,recovered,missing
+bert_0.50,ds-off,9,0,0
+bert_0.50,ds-on,9,1,0
+bert_0.50,qwen-off,9,0,0
+bert_0.50,qwen-on,9,0,1
+bert_0.50,astra-low,9,1,0
+bert_0.50,astra-medium,9,1,0
+bert_0.50,any_available,9,1,0
+bert_0.87,ds-off,11,0,0
+bert_0.87,ds-on,11,1,1
+bert_0.87,qwen-off,11,0,1
+bert_0.87,qwen-on,11,0,2
+bert_0.87,astra-low,11,1,0
+bert_0.87,astra-medium,11,1,0
+bert_0.87,any_available,11,1,0

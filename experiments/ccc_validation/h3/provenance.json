@@ -1,0 +1,18 @@
+{
+  "split": "CCC validation",
+  "hash_algorithm": "SHA256",
+  "inputs": {
+    "CCC_H3_Dual_Results.zip": "e76c618409612967c61a7604ae7eeba88ec3f7ff118b88a25498ce6a27b5b0a0",
+    "RQ3_minimal16_deepinfra_3windows.zip": "173b1959a37fc416df7b2fff4239e9cbd1e651d3e2282e0140dea389675a9182",
+    "score_only.csv": "b30d3e413d39a3c722f1f7776f006eeaee12e66b52641a7165381229b7223275",
+    "historical.csv": "5349463a41e07044cec00efcbdc907c39f0c4c732caccafd2996c1352e6212bc"
+  },
+  "python": "3.12.16",
+  "pandas": "2.2.3",
+  "numpy": "2.3.5",
+  "matplotlib": "3.10.8",
+  "bootstrap_draws": 50000,
+  "bootstrap_seed": 595,
+  "cv_seeds": "595 through 614",
+  "folds": 5
+}
