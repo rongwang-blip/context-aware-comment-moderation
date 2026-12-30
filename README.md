@@ -1,26 +1,97 @@
-# context-aware-comment-moderation
-Cost-efficient comment moderation through context-aware LLM routing. CSE 595 (Fall 2026) project, team 22:
-Rong Wang and Felix Shen.
+# Context-Aware Comment Moderation
 
-A three-tier moderation cascade: a fast classifier handles most comments, an
-LLM reads the thread for escalated ones, and the LLM's least certain cases go
-to (simulated) human review.
+**When should a moderation system ask a language model for a second opinion?** We built a working prototype that scores a reply, chooses whether to send it to an LLM, and routes uncertain cases to a moderator. We split 9,750 replies from *Civil Comments in Context* by conversation for training, validation and testing.
 
-- **RQ1 (Frontier):** accuracy vs. cost for classifier-only, LLM-only, and hybrid systems.
-- **RQ2 (Routing):** at fixed escalation budgets, does confidence + context-sensitivity routing catch more context-dependent errors than confidence-only routing?
-- **RQ3 (Context):** does the parent comment improve the LLM enough to justify its extra tokens?
+[**Full paper (PDF, 10 pages)**](docs/paper.pdf) · [Rong Wang’s contributions](#my-contributions) · [Results](#held-out-results) · [Demo](#moderator-demo) · [Code map](#layout-and-owners)
 
-Data: Civil Comments in Context (CCC; Xenos et al., 2021), with a frozen grouped split. **Results and how each
-number is produced: [docs/experiments.md](docs/experiments.md).** Methodological decisions:
-[docs/decision-log.md](docs/decision-log.md).
+**Tuning the classifier changed the conclusion.** In our validation study, selective LLM review improved macro-F1 in 19 of 20 repeats against the default classifier. Once we tuned the classifier’s cutoff on the training folds, review improved the score only once.
+
+![LLM review versus a classifier using the same replies. At a fixed cutoff it won 19 times and lost once. With a tuned cutoff it won once, tied twice and lost 17 times.](docs/images/review-stability.svg)
+
+Each column pairs the same conversation split across the two baselines. We reused the validation set across repeats. [Study design](experiments/ccc_validation/h3/README.md#a-broad-band-is-sensitive-to-the-baseline) · [Source data](experiments/ccc_validation/h3/tables/stability.csv) · [Verify the counts](#verify-the-counts)
+
+## My contributions
+
+I’m **Rong Wang**. I led the data preparation, LLM integration and validation study.
+
+- **Data quality.** I [prepared the dataset](data/README.md) and [split replies by conversation](data/split_data.py) so that replies from one thread stayed in the same split.
+- **LLM integration.** I wrote the [prompts and response parser](llm/src/llm/prompts.py), connected DeepSeek and Qwen through an [OpenAI-compatible client](llm/src/llm/tier.py), and tested the [LLM interface](tests/test_llm_tier.py).
+- **Evaluation.** I audited [six configurations](experiments/ccc_validation/h3/tables/coverage.csv) across 1,950 replies. Of 11,700 planned decisions, 44 outputs were invalid and 12 requests were deferred. I compared the six settings on the [1,898 replies all six labeled](experiments/ccc_validation/h3/README.md#why-the-denominator-matters), then checked how the choice of baseline affected the result.
+
+**Team and authorship.** Felix Shen built the classifier, context model, router, service and moderator UI. We analyzed errors and wrote the [paper](docs/paper.pdf) together for Natural Language Processing at the University of Michigan (CSE 595, Fall 2026). [Detailed division of work](#layout-and-owners)
+
+## Held-out results
+
+On the separate **2,216-reply test set**, we sent the least confident 10% of decisions to DeepSeek. Letting it replace the classifier’s decision cleared **39 false alarms** and introduced **31 new ones**. We also tested a narrower rule selected on validation that only lets the LLM clear existing flags.
+
+| Decision rule | Macro-F1 | 95% bootstrap interval |
+|---|---:|---:|
+| Calibrated Toxic-BERT alone | 0.612 | 0.562–0.660 |
+| Let DeepSeek replace either decision | 0.614 | 0.565–0.664 |
+| Let DeepSeek clear flags only | 0.640 | 0.579–0.703 |
+
+Macro-F1 weights the two classes equally. Only 25 test replies carried a toxic label, so the higher score for clearing flags needs confirmation. Both LLM rows use the same 222 replies and the same comment-only prompt. [Full comparison, §4.3 and Table 2](docs/paper.pdf) · [Model and token costs](docs/experiments.md#results-with-real-llms-deepseek-v41-flash-and-qwen4-max)
+
+**Did the parent comment help?** On the full test set, including the parent increased token use by 29% for DeepSeek and 26% for Qwen. Neither standalone model improved its macro-F1 under the final prompt.
+
+**What would I test next?** We simulated perfect human review with dataset labels. I would ask moderators to try both workflows on archived comments and measure review time, corrections and missed violations.
+
+## How the service works
+
+```mermaid
+flowchart TD
+    A["Reply and optional parent"] --> B["Toxic-BERT scores the reply"]
+    B --> C{"Escalate for review?"}
+    C -->|No| D["Use classifier decision"]
+    C -->|Yes| E{"LLM available and confident?"}
+    E -->|Yes| F["Use LLM decision"]
+    E -->|No| G["Moderator queue"]
+```
+
+The diagram shows the replacement rule with the default fallback. The router can also use a prediction of how much the parent changes the meaning of the reply. [Architecture and failure handling](docs/architecture.md) · [LLM configuration](llm/README.md) · [Experiment decisions](docs/decision-log.md)
+
+## Moderator demo
+
+<details>
+<summary>View the dashboard screenshot (includes offensive sample comments)</summary>
+
+This example uses a stand-in LLM to illustrate how a comment reaches the review queue. The model scores above come from separate experiments.
+
+![Moderator dashboard with a selected reply and its path from classifier to human review](docs/images/moderator-ui.png)
+
+</details>
+
+From the repository root, use Python 3.12+ and [uv](https://docs.astral.sh/uv/). The first setup downloads the dataset and classifier. The bundled UI runs without Node.js or a paid model key.
+
+```bash
+uv sync --extra ml --extra serve --extra eval
+uv run --no-sync modcascade setup --skip-context-model
+uv run --no-sync modcascade serve
+```
+
+Open [the local dashboard](http://localhost:8000/ui/) and select **Load demo comments**. This quickstart skips context-model training. The LLM starts disabled, so escalated replies go to the moderator queue. [Full setup and troubleshooting](docs/usage.md)
+
+## Verify the counts
+
+Run these commands separately from the repository root. The first uses only the Python standard library and the checked-in aggregate tables. The second exercises the LLM integration with mocked responses.
+
+```bash
+python docs/check_results.py
+uv run pytest tests/test_llm_tier.py
+```
+
+The [validation replay](experiments/ccc_validation/h3/README.md#reproduction) requires the original local prediction files. The [test protocol](docs/experiments.md) explains how to collect predictions and compare routing policies.
 
 ## Layout and owners
 
-See [docs/architecture.md](docs/architecture.md) for the system diagram and each tier's interface.
+<details>
+<summary>File ownership and code entry points</summary>
+
+See [docs/architecture.md](docs/architecture.md) for the system diagram and the interfaces between stages.
 
 | Path | Owner | Contents |
 |---|---|---|
-| [src/modcascade/common/](src/modcascade/common/) | joint | Shared data schema, service types ([contract.py](src/modcascade/common/contract.py)), text normalization, config. Change only by agreement. |
+| [src/modcascade/common/](src/modcascade/common/) | joint | Shared data schema, service types ([contract.py](src/modcascade/common/contract.py)), text normalization, config. |
 | [src/modcascade/classifier/](src/modcascade/classifier/) | Felix | Calibrated fast tier (`toxic-bert`), context-sensitivity estimator (DeBERTa-v3) |
 | [src/modcascade/routing/](src/modcascade/routing/) | Felix | Escalation policies, the live cascade, offline budget sweeps (RQ2) |
 | [src/modcascade/service/](src/modcascade/service/) | Felix | The moderation HTTP service (FastAPI, dynamic batching) |
@@ -35,35 +106,12 @@ See [docs/architecture.md](docs/architecture.md) for the system diagram and each
 | [tests/](tests/) | — | `pytest`: routing, service, LLM tier, evaluation |
 | `models/`, `results/`, `checkpoints/` | — | Gitignored model folders and outputs |
 
-## Quickstart
+</details>
 
-```bash
-uv sync --extra ml --extra serve --extra eval
-uv run modcascade doctor     # checks this machine and says how to fix what's missing
-uv run modcascade setup      # data, the toxic-bert fast tier, config/moderation.toml
-uv run modcascade serve      # backend + UI: open http://localhost:8000/ui/ and click "Load demo comments"
-```
+<details>
+<summary>Data formats and offline evaluation</summary>
 
-**[docs/usage.md](docs/usage.md)** covers everything you can run: the service and UI, the research workflow,
-tests and troubleshooting.
-
-## System
-
-```text
-Comment platform ──HTTP──▶ modcascade.service ──▶ modcascade.routing.pipeline
-                                                    ├─ fast tier: calibrated classifiers + context estimator
-                                                    ├─ escalate? routing.policies (the same rule the RQ2 sweep evaluates)
-                                                    ├─ LLM tier for escalated comments (llm/, via routing/llm_tier.py)
-                                                    └─ human review for unsure or failed LLM verdicts
-                                                 ◀── Decision: allow | remove | review, reason key, explanation
-```
-
-The moderator UI at `/ui` shows each comment's path through the cascade
-([docs/architecture.md](docs/architecture.md#moderator-ui)).
-
-## Shared formats (the parallel-work contract)
-
-Field names live in [schema.py](src/modcascade/common/schema.py). All files are JSONL, one row per comment, joined on `id`.
+[The data guide](data/README.md) explains preprocessing. Field names live in [schema.py](src/modcascade/common/schema.py). All files are JSONL, one row per comment, joined on `id`.
 
 **Processed data:** `data/processed/ccc/{train,validation,test}.jsonl`, from the frozen split in `data/splits/split_manifest.csv`
 
@@ -91,10 +139,12 @@ Field names live in [schema.py](src/modcascade/common/schema.py). All files are 
 
 Condition names: `comment` and `parent`.
 
-### Key design choice: routing is simulated offline
+### Offline routing
 
 The LLM runs **once over the full test set per condition**. A routing policy
 then just chooses, per comment, whether to use the classifier or the LLM
 prediction, and cost is summed from the stored token/latency fields. Budget
 and threshold sweeps for RQ1/RQ2 therefore cost no extra GPU time, and the
 classifier and LLM tiers can be built independently.
+
+</details>

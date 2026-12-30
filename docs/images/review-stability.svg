@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="262" viewBox="0 0 1040 262" role="img" aria-labelledby="title desc">
+<title id="title">Does selective LLM review improve macro-F1?</title>
+<desc id="desc">Twenty repeated grouped five-fold splits of the same 1,950 validation replies. At a fixed 0.50 threshold, review wins 19 times and loses once. With threshold tuning, it wins once, ties twice and loses 17 times.</desc>
+<rect width="1040" height="262" rx="14" fill="#f3f6fa"/>
+<g font-family="Arial, Helvetica, sans-serif" fill="#132a40">
+<text x="32" y="42" font-size="28" font-weight="700" fill="#132a40" text-anchor="start">Does selective LLM review improve macro-F1?</text>
+<text x="33" y="72" font-size="18" font-weight="400" fill="#415971" text-anchor="start">Each square shows one repeat of grouped five-fold cross-validation on the same 1,950 replies.</text>
+<text x="33" y="124" font-size="20" font-weight="700" fill="#132a40" text-anchor="start">Fixed cutoff (0.50)</text>
+<rect x="242" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M250 117h10 M255 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="272" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M280 117h10 M285 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="302" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M310 117h10 M315 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="332" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M340 117h10 M345 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="362" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M370 117h10 M375 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="392" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M400 117h10 M405 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="422" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M430 117h10 M435 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="452" y="104" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M460 117h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="482" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M490 117h10 M495 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="512" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M520 117h10 M525 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="542" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M550 117h10 M555 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="572" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M580 117h10 M585 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="602" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M610 117h10 M615 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="632" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M640 117h10 M645 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="662" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M670 117h10 M675 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="692" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M700 117h10 M705 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="722" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M730 117h10 M735 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="752" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M760 117h10 M765 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="782" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M790 117h10 M795 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="812" y="104" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M820 117h10 M825 112v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<text x="1006" y="125" font-size="23" font-weight="700" fill="#13354b" text-anchor="end">19 wins in 20</text>
+<text x="33" y="175" font-size="20" font-weight="700" fill="#132a40" text-anchor="start">Tuned cutoff</text>
+<rect x="242" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M250 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="272" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M280 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="302" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M310 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="332" y="155" width="26" height="26" rx="4" fill="#ccdae6"/>
+<path d="M340 165.7h10 m-10 4.6h10" stroke="#314963" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="362" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M370 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="392" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M400 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="422" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M430 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="452" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M460 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="482" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M490 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="512" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M520 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="542" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M550 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="572" y="155" width="26" height="26" rx="4" fill="#ccdae6"/>
+<path d="M580 165.7h10 m-10 4.6h10" stroke="#314963" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="602" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M610 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="632" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M640 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="662" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M670 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="692" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M700 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="722" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M730 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="752" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M760 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="782" y="155" width="26" height="26" rx="4" fill="#e7c4a6"/>
+<path d="M790 168h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<rect x="812" y="155" width="26" height="26" rx="4" fill="#087864"/>
+<path d="M820 168h10 M825 163v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<text x="1006" y="176" font-size="23" font-weight="700" fill="#13354b" text-anchor="end">1 win in 20</text>
+<path d="M32 201H1008" stroke="#cfdae6"/>
+<text x="32" y="236" font-size="17" font-weight="400" fill="#415971" text-anchor="start">Compared with the classifier alone</text>
+<rect x="573" y="220" width="20" height="20" rx="4" fill="#087864"/>
+<path d="M578 230h10 M583 225v10" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>
+<text x="603" y="236" font-size="17" font-weight="700" fill="#132a40" text-anchor="start">Higher</text>
+<rect x="731" y="220" width="20" height="20" rx="4" fill="#ccdae6"/>
+<path d="M736 227.7h10 m-10 4.6h10" stroke="#314963" stroke-width="2.1" stroke-linecap="round"/>
+<text x="761" y="236" font-size="17" font-weight="700" fill="#132a40" text-anchor="start">Tied</text>
+<rect x="889" y="220" width="20" height="20" rx="4" fill="#e7c4a6"/>
+<path d="M894 230h10" stroke="#6b3414" stroke-width="2.1" stroke-linecap="round"/>
+<text x="919" y="236" font-size="17" font-weight="700" fill="#132a40" text-anchor="start">Lower</text>
+</g>
+</svg>
